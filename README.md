@@ -22,14 +22,41 @@ terminal; GUI applications are detached from it.
 
 ## Install
 
-Needs Go 1.26 and Linux with `xdg-mime` (xdg-utils). The `desktop` kind needs `gio`
-(GLib), the `flatpak` kind `flatpak`.
+Needs Linux with `xdg-mime` (xdg-utils). The `desktop` kind needs `gio` (GLib), the
+`flatpak` kind `flatpak`.
 
-From a clone, into `$(go env GOBIN)`:
+With [mise](https://mise.jdx.dev), from the prebuilt binaries of the
+[releases](https://github.com/pioupioum/ouvrir/releases):
 
 ```sh
-go install ./cmd/ouvrir   # or: make install
+mise use -g github:pioupioum/ouvrir           # the latest release
+mise use -g github:pioupioum/ouvrir@0.1.0     # a given release: its tag without the v
 ```
+
+Or built from source by mise, with Go 1.26:
+
+```sh
+mise use -g go:github.com/pioupioum/ouvrir/cmd/ouvrir
+```
+
+With Go 1.26, into `$(go env GOBIN)`:
+
+```sh
+go install github.com/pioupioum/ouvrir/cmd/ouvrir@latest
+```
+
+By hand, from a release (amd64 or arm64), into a directory of your `PATH`:
+
+```sh
+gh release download --repo pioupioum/ouvrir --pattern '*_linux_amd64.tar.gz'
+tar -xzf ouvrir_*_linux_amd64.tar.gz ouvrir
+mv ouvrir ~/.local/bin/
+```
+
+From a clone: `make install`.
+
+Then set up the [shell completion](#shell-completion), and write a first configuration
+from your system defaults with `ouvrir init`. `ouvrir --version` shows the release.
 
 ## Shell completion
 
