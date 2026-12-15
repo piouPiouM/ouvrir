@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/piouPiouM/ouvrir/internal/ouvrir"
+	"github.com/pioupioum/ouvrir/internal/ouvrir"
 )
 
 func newRootCmd() *cobra.Command {

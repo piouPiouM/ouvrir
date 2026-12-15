@@ -1,4 +1,4 @@
-module github.com/piouPiouM/ouvrir
+module github.com/pioupioum/ouvrir
 
 go 1.26.2
 

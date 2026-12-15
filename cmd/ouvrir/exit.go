@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/piouPiouM/ouvrir/internal/ouvrir"
+	"github.com/pioupioum/ouvrir/internal/ouvrir"
 )
 
 // usageError is a command line that the commands do not accept.

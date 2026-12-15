@@ -87,7 +87,7 @@ missing file only gets a warning, so an editor can create it.
 `~/.config/ouvrir/config.yaml` (or `$XDG_CONFIG_HOME/ouvrir/config.yaml`):
 
 ```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/piouPiouM/ouvrir/main/config.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/pioupioum/ouvrir/main/config.schema.json
 
 apps:
   nvim: nvim                                   # a string is a terminal command
@@ -162,7 +162,7 @@ first line, editors that run it (Neovim with `yamlls`, VS Code with the YAML ext
 complete and check the keys. The modeline points to the published schema:
 
 ```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/piouPiouM/ouvrir/main/config.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/pioupioum/ouvrir/main/config.schema.json
 ```
 
 `ouvrir init` writes it pinned to the release that runs, such as `…/ouvrir/v1.2.0/…`, so

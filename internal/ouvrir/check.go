@@ -7,7 +7,7 @@ import (
 	"runtime/debug"
 	"slices"
 
-	repo "github.com/piouPiouM/ouvrir"
+	repo "github.com/pioupioum/ouvrir"
 )
 
 // schema is the JSON schema of config.yaml, kept at the repository root.
@@ -34,7 +34,7 @@ func schemaURL() string {
 	if v := Version(); releaseVersion.MatchString(v) {
 		ref = v
 	}
-	return "https://raw.githubusercontent.com/piouPiouM/ouvrir/" + ref + "/config.schema.json"
+	return "https://raw.githubusercontent.com/pioupioum/ouvrir/" + ref + "/config.schema.json"
 }
 
 // Schema prints the JSON schema of the configuration, for editor completion.
