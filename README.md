@@ -159,6 +159,40 @@ one run per file, as in `.desktop` `Exec` lines. Quoted tokens (`"%f"`, `'%F'`) 
 too. The files reach `sh` as arguments, never pasted into the command, so any file
 name is safe. A command that uses `$` without tokens gets no files appended: use `"$@"`.
 
+## Yazi
+
+To open files from [yazi](https://yazi-rs.github.io) with `ouvrir`, make it the opener
+of every file in `~/.config/yazi/yazi.toml`:
+
+```toml
+[opener]
+ouvrir      = [{ run = "ouvrir %s",      block = true, desc = "ouvrir" }]
+ouvrir-pick = [{ run = "ouvrir pick %s", block = true, desc = "ouvrir: pick the app" }]
+
+[open]
+prepend_rules = [
+  { url = "*", use = ["ouvrir", "ouvrir-pick"] },
+]
+```
+
+`o` and `enter` open with the default application, `O` offers the picker too. `%s` is
+the selected files, or the hovered one; `ouvrir` opens together those that share an
+application. `block = true` hands the terminal to `ouvrir`, for terminal applications
+and the picker; GUI applications are detached by `ouvrir` itself, so yazi gets the
+terminal back at once. Directories still open in yazi.
+
+To pick with one key, in `~/.config/yazi/keymap.toml`:
+
+```toml
+[[mgr.prepend_keymap]]
+on   = "<C-o>"
+run  = "shell --block -- ouvrir pick %s"
+desc = "Open with: pick the application (ouvrir)"
+```
+
+yazi passes absolute paths, so a file named `check` or `-n` stays a file. Older yazi
+versions write `"$@"` instead of `%s`, and `rules` instead of `prepend_rules`.
+
 ## Development
 
 ```sh
