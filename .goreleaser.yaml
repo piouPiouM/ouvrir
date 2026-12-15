@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+
+project_name: ouvrir
+
+builds:
+  - main: ./cmd/ouvrir
+    binary: ouvrir
+    goos: [linux]
+    goarch: [amd64, arm64]
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    # ouvrir --version reads the version Go stamps from the git tag: no -X needed.
+    ldflags: [-s -w]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - files: [LICENSE, README.md, config.example.yaml]
+
+checksum:
+  name_template: checksums.txt
+
+# release-please writes the release and its notes; GoReleaser only adds the assets.
+release:
+  mode: keep-existing
+
+changelog:
+  disable: true
