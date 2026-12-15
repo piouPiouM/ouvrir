@@ -9,7 +9,7 @@ ouvrir pick notes.md img.png   # pick one per type, in a list
 ouvrir -n notes.md             # print the command instead of running it
 ouvrir check                   # list the applications, and whether each is installed
 ouvrir init                    # write the configuration from the system defaults
-ouvrir completion zsh          # shell completion script (bash, zsh, fish, powershell)
+ouvrir completion zsh          # shell completion script: see Shell completion
 ouvrir --version               # the release, or a pseudo-version for a development build
 ```
 
@@ -30,6 +30,30 @@ From a clone, into `$(go env GOBIN)`:
 ```sh
 go install ./cmd/ouvrir   # or: make install
 ```
+
+## Shell completion
+
+`ouvrir completion SHELL` prints the completion script of bash, zsh, fish or
+powershell. It completes the commands, their flags, and file names. Install it once per
+user, then open a new shell:
+
+```sh
+# bash (needs the bash-completion package)
+mkdir -p ~/.local/share/bash-completion/completions
+ouvrir completion bash > ~/.local/share/bash-completion/completions/ouvrir
+
+# zsh: a directory of your fpath, declared before compinit in ~/.zshrc:
+#   fpath=(~/.zsh/completions $fpath); autoload -U compinit; compinit
+mkdir -p ~/.zsh/completions
+ouvrir completion zsh > ~/.zsh/completions/_ouvrir
+
+# fish
+ouvrir completion fish > ~/.config/fish/completions/ouvrir.fish
+```
+
+To try it in the current shell only: `source <(ouvrir completion bash)` (or `zsh`), or
+`ouvrir completion fish | source`. Regenerate the script after an upgrade that adds
+commands or flags. `ouvrir completion SHELL --help` gives the system-wide paths.
 
 ## Picker
 
