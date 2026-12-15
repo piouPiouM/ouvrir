@@ -1,0 +1,30 @@
+package main
+
+import (
+	"github.com/spf13/cobra"
+
+	"github.com/piouPiouM/ouvrir/internal/ouvrir"
+)
+
+func newCheckCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "check",
+		Short: "List the configured applications, and whether each is installed",
+		Long: `Print the path of the configuration, then each application: ✓ installed or
+✗ missing, its kind, and what it runs. Only installed applications are offered.
+
+An application is installed when its program is on PATH (cmd, gui, shell), its
+flatpak ID is installed (flatpak), its AppImage is executable (appimage), or gio
+and its desktop entry exist (desktop).
+
+The configuration is checked as it loads: an unknown key, an application without
+exactly one kind, or a rule without match or with, or naming an unknown
+application, fails with exit status 1.`,
+		Example: `  ouvrir check                  see what each file type can open with
+  ouvrir check | grep ✗         list the applications that are not installed`,
+		Args: usage(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return ouvrir.Check(options(cmd, false))
+		},
+	}
+}

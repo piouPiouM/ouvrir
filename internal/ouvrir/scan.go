@@ -1,0 +1,270 @@
+package ouvrir
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"charm.land/huh/v2"
+	"go.yaml.in/yaml/v3"
+)
+
+// mimeAppsFiles returns the mimeapps.list files, most important first, as the XDG MIME
+// applications spec ranks them: desktop-specific files before the generic one, config
+// directories before data directories.
+func mimeAppsFiles() []string {
+	var names []string
+	for d := range strings.SplitSeq(os.Getenv("XDG_CURRENT_DESKTOP"), ":") {
+		if d != "" {
+			names = append(names, strings.ToLower(d)+"-mimeapps.list")
+		}
+	}
+	names = append(names, "mimeapps.list")
+	var dirs []string
+	dirs = append(dirs, configDirs()...)
+	for _, d := range dataDirs() {
+		dirs = append(dirs, filepath.Join(d, "applications"))
+	}
+	var files []string
+	for _, d := range dirs {
+		for _, n := range names {
+			files = append(files, filepath.Join(d, n))
+		}
+	}
+	return files
+}
+
+// scanMimeApps returns the desktop IDs, without .desktop, of each MIME type in the
+// mimeapps.list files: defaults first, then added associations, in file order.
+// shortcut: a removed association drops the app from every file, not only the less
+// important ones; rank them per file if a setup needs it.
+func scanMimeApps(files []string) (map[string][]string, error) {
+	defaults, added := map[string][]string{}, map[string][]string{}
+	removed := map[string][]string{}
+	for _, f := range files {
+		sections, err := readMimeApps(f)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for mime, ids := range sections["Default Applications"] {
+			defaults[mime] = append(defaults[mime], ids...)
+		}
+		for mime, ids := range sections["Added Associations"] {
+			added[mime] = append(added[mime], ids...)
+		}
+		for mime, ids := range sections["Removed Associations"] {
+			removed[mime] = append(removed[mime], ids...)
+		}
+	}
+	byMime := map[string][]string{}
+	for mime, ids := range defaults {
+		byMime[mime] = ids
+	}
+	for mime, ids := range added {
+		byMime[mime] = append(byMime[mime], slices.DeleteFunc(ids, func(id string) bool {
+			return slices.Contains(removed[mime], id)
+		})...)
+	}
+	return byMime, nil
+}
+
+// readMimeApps reads a mimeapps.list file: desktop IDs by MIME type, by section.
+func readMimeApps(path string) (map[string]map[string][]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }() // read-only: a close error loses nothing
+	sections := map[string]map[string][]string{}
+	section := ""
+	s := bufio.NewScanner(f)
+	for s.Scan() {
+		line := strings.TrimSpace(s.Text())
+		if name, ok := strings.CutPrefix(line, "["); ok {
+			section = strings.TrimSuffix(name, "]")
+			continue
+		}
+		mime, value, ok := strings.Cut(line, "=")
+		if !ok || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if sections[section] == nil {
+			sections[section] = map[string][]string{}
+		}
+		mime = strings.TrimSpace(mime)
+		for id := range strings.SplitSeq(value, ";") {
+			if id = strings.TrimSpace(id); id != "" {
+				sections[section][mime] = append(sections[section][mime], strings.TrimSuffix(id, ".desktop"))
+			}
+		}
+	}
+	if err := s.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return sections, nil
+}
+
+// Init writes the configuration made from the mimeapps.list files to the configuration
+// path, after a confirmation unless yes. With DryRun, it prints it instead. With output,
+// it saves that preview to the file output, and asks only to replace one.
+func Init(yes bool, output string, o Options) error {
+	path, err := initPath(output)
+	if err != nil {
+		return err
+	}
+	byMime, err := scanMimeApps(mimeAppsFiles())
+	if err != nil {
+		return err
+	}
+	g, err := generateConfig(byMime, func(id string) bool { return desktopFile(id) != "" })
+	if err != nil {
+		return err
+	}
+	if o.DryRun && output == "" {
+		_, err := o.Out.Write(g.data)
+		return err
+	}
+	if !yes && (output == "" || fileExists(path)) {
+		note := "No file there yet."
+		if fileExists(path) {
+			note = "The current file is kept next to it, as a dated .bak file."
+		}
+		ok, err := confirm("init", fmt.Sprintf("Write %d file types and %d applications to %s?", g.types, g.apps, path), note+" Preview with ouvrir init -n.")
+		if errors.Is(err, huh.ErrUserAborted) || err == nil && !ok {
+			return errCancelled
+		}
+		if err != nil {
+			return fmt.Errorf("%w (or pass --yes)", err)
+		}
+	}
+	backup, err := writeConfig(path, g.data, time.Now())
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(o.Out, "Wrote %d file types and %d applications to %s\n", g.types, g.apps, path); err != nil {
+		return err
+	}
+	if backup != "" {
+		_, err = fmt.Fprintf(o.Out, "The previous file is %s\n", backup)
+	}
+	return err
+}
+
+// initPath returns where init writes: output, the copy of the preview, or the
+// configuration path.
+func initPath(output string) (string, error) {
+	if output == "" {
+		return ConfigPath()
+	}
+	if info, err := os.Stat(output); err == nil && info.IsDir() {
+		return "", fmt.Errorf("%s is a directory: give the file path, such as %s", output, filepath.Join(output, "config.yaml"))
+	}
+	return output, nil
+}
+
+// generated is a configuration made from the mimeapps.list files.
+type generated struct {
+	data        []byte
+	types, apps int
+}
+
+// generateConfig returns a configuration with one desktop app per installed desktop ID,
+// and one rule per list of apps, with the MIME types that use it. URL schemes and volume
+// contents are left out: ouvrir opens files.
+func generateConfig(byMime map[string][]string, installed func(id string) bool) (generated, error) {
+	type rule struct {
+		Match []string `yaml:"match,flow"`
+		With  []string `yaml:"with,flow"`
+	}
+	type app struct {
+		Desktop string `yaml:"desktop"`
+	}
+	out := struct {
+		Apps  map[string]app `yaml:"apps"`
+		Rules []*rule        `yaml:"rules"`
+	}{Apps: map[string]app{}}
+	byList := map[string]*rule{}
+	types := 0
+	for _, mime := range slices.Sorted(maps.Keys(byMime)) {
+		if strings.HasPrefix(mime, "x-scheme-handler/") || strings.HasPrefix(mime, "x-content/") {
+			continue
+		}
+		var ids []string
+		for _, id := range byMime[mime] {
+			if !slices.Contains(ids, id) && installed(id) {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		types++
+		for _, id := range ids {
+			out.Apps[id] = app{Desktop: id}
+		}
+		key := strings.Join(ids, ";")
+		if byList[key] == nil {
+			byList[key] = &rule{With: ids}
+			out.Rules = append(out.Rules, byList[key])
+		}
+		byList[key].Match = append(byList[key].Match, mime)
+	}
+	var buf bytes.Buffer
+	buf.WriteString("# yaml-language-server: $schema=" + schemaURL() + "\n# Generated by ouvrir init from the mimeapps.list files.\n\n")
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(out); err != nil {
+		return generated{}, err
+	}
+	if err := enc.Close(); err != nil {
+		return generated{}, err
+	}
+	data := buf.Bytes()
+	if _, err := parseConfig(bytes.NewReader(data)); err != nil {
+		return generated{}, fmt.Errorf("generated configuration: %w", err)
+	}
+	return generated{data: data, types: types, apps: len(out.Apps)}, nil
+}
+
+// writeConfig writes data to path. It returns the backup of the old file, or "" when there was none. Each run makes its own
+// backup: a second run must not replace the backup of a hand-written file.
+func writeConfig(path string, data []byte, now time.Time) (string, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(dir, ".config-*.yaml")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // gone once renamed
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	// A link, not a rename: the old file stays at path until the new one replaces it.
+	backup := path + "." + now.Format("20060102-150405") + ".bak"
+	if err := os.Link(path, backup); errors.Is(err, fs.ErrNotExist) {
+		backup = ""
+	} else if err != nil {
+		return "", fmt.Errorf("backing up the configuration: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return "", err
+	}
+	return backup, nil
+}

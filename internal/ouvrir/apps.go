@@ -1,0 +1,275 @@
+package ouvrir
+
+import (
+	"maps"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+)
+
+// launch is one run of an application.
+type launch struct {
+	name   string
+	env    []string // KEY=value, added to the environment
+	argv   []string
+	detach bool // GUI: own session, no stdio, not waited for
+}
+
+// launches returns the runs that open files with app a: one, or one per file.
+func (a App) launches(name string, files []string) []launch {
+	if !a.each() {
+		return []launch{a.launch(name, files)}
+	}
+	ls := make([]launch, len(files))
+	for i, f := range files {
+		ls[i] = a.launch(name, []string{f})
+	}
+	return ls
+}
+
+// each reports whether a opens one file per run. gio launch splits the runs itself.
+func (a App) each() bool {
+	if a.kind == "shell" {
+		return a.Each || strings.Contains(a.value, "%f") || strings.Contains(a.value, "%u")
+	}
+	return a.Each && a.kind != "desktop"
+}
+
+func (a App) launch(name string, files []string) launch {
+	l := launch{name: name, detach: a.kind != "cmd" && a.kind != "shell"}
+	for _, k := range slices.Sorted(maps.Keys(a.Env)) {
+		l.env = append(l.env, k+"="+a.Env[k])
+	}
+	switch a.kind {
+	case "cmd":
+		l.argv = slices.Concat(words(a.value), a.Args, notOptions(files))
+	case "gui":
+		l.argv = slices.Concat(words(a.value), a.Args, abs(files))
+	case "shell":
+		l.argv = slices.Concat([]string{"sh", "-c", shellScript(a.value), name}, notOptions(files))
+	case "flatpak":
+		// The files between @@ go through the document portal: the sandbox can open them.
+		l.argv = slices.Concat([]string{"flatpak", "run", "--file-forwarding", a.value}, a.Args, []string{"@@"}, abs(files), []string{"@@"})
+	case "appimage":
+		l.argv = slices.Concat([]string{expandHome(a.value)}, a.Args, abs(files))
+	case "desktop":
+		// gio launches it as a file manager does: Exec field codes, Terminal, one run per
+		// file for %f.
+		l.argv = slices.Concat([]string{"gio", "launch", desktopFile(a.value)}, abs(files))
+	}
+	return l
+}
+
+// shellScript turns the tokens of a shell command into its arguments: %F and %U all the
+// files, %f and %u the one file. A command without tokens nor $ gets all the files.
+// shortcut: no %% escape, a literal %f always becomes a file; add one if a command needs it.
+func shellScript(s string) string {
+	if !strings.Contains(s, "$") && !slices.ContainsFunc([]string{"%f", "%F", "%u", "%U"}, func(t string) bool { return strings.Contains(s, t) }) {
+		s += " %F"
+	}
+	r := []string{}
+	for t, arg := range map[string]string{"%F": `"$@"`, "%U": `"$@"`, "%f": `"$1"`, "%u": `"$1"`} {
+		// Quoted tokens first: "%f" must not become ""$1"", split on spaces.
+		r = append(r, `"`+t+`"`, arg, "'"+t+"'", arg, t, arg)
+	}
+	return strings.NewReplacer(r...).Replace(s)
+}
+
+// installed reports whether a can run: its program is found; for flatpak, its app ID is
+// installed; for desktop, its desktop entry exists.
+func (a App) installed() bool {
+	switch a.kind {
+	case "cmd", "gui", "shell":
+		_, err := exec.LookPath(words(a.value)[0])
+		return err == nil
+	case "flatpak":
+		return flatpaks()[a.value]
+	case "appimage":
+		info, err := os.Stat(expandHome(a.value))
+		return err == nil && info.Mode()&0o111 != 0
+	case "desktop":
+		_, err := exec.LookPath("gio")
+		return err == nil && desktopFile(a.value) != ""
+	}
+	return false
+}
+
+// flatpaks returns the installed flatpak app IDs, system and user.
+var flatpaks = sync.OnceValue(func() map[string]bool {
+	ids := map[string]bool{}
+	out, err := exec.Command("flatpak", "list", "--app", "--columns=application").Output()
+	if err == nil {
+		for _, id := range strings.Fields(string(out)) {
+			ids[id] = true
+		}
+	}
+	return ids
+})
+
+// desktopFile returns the path of the desktop entry id, as XDG_DATA_HOME and XDG_DATA_DIRS
+// rank them, or "" when none exists.
+// shortcut: IDs of entries in subdirectories (kde4-foo) are not resolved; add it if needed.
+func desktopFile(id string) string {
+	id = strings.TrimSuffix(id, ".desktop") + ".desktop"
+	for _, d := range dataDirs() {
+		if p := filepath.Join(d, "applications", id); fileExists(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+// dataDirs returns XDG_DATA_HOME then XDG_DATA_DIRS, with their defaults.
+func dataDirs() []string {
+	return xdgDirs("XDG_DATA_HOME", ".local/share", "XDG_DATA_DIRS", "/usr/local/share:/usr/share")
+}
+
+// configDirs returns XDG_CONFIG_HOME then XDG_CONFIG_DIRS, with their defaults.
+func configDirs() []string {
+	return xdgDirs("XDG_CONFIG_HOME", ".config", "XDG_CONFIG_DIRS", "/etc/xdg")
+}
+
+// xdgDirs returns the base directory $homeEnv, ~/homeRel by default, then the list
+// $dirsEnv, dirsDefault by default. As the XDG spec says, relative and empty entries are
+// ignored: they would resolve in the working directory, where a cloned repository could
+// plant a desktop entry that gio runs.
+func xdgDirs(homeEnv, homeRel, dirsEnv, dirsDefault string) []string {
+	first := os.Getenv(homeEnv)
+	if !filepath.IsAbs(first) {
+		first = ""
+		if home := homeDir(); home != "" {
+			first = filepath.Join(home, homeRel)
+		}
+	}
+	dirs := os.Getenv(dirsEnv)
+	if dirs == "" {
+		dirs = dirsDefault
+	}
+	return slices.DeleteFunc(append([]string{first}, filepath.SplitList(dirs)...), func(d string) bool {
+		return !filepath.IsAbs(d)
+	})
+}
+
+// homeDir returns $HOME, or "" when it is unset or relative.
+func homeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return ""
+	}
+	return home
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// words splits a command on spaces, with ~ expanded in the program.
+// shortcut: no quoting, an argument with spaces needs the shell kind.
+func words(cmd string) []string {
+	w := strings.Fields(cmd)
+	w[0] = expandHome(w[0])
+	return w
+}
+
+// expandHome expands a leading ~/ in p. Without a usable $HOME it returns "", which no
+// lookup finds: the application counts as not installed, instead of running a relative
+// path from the working directory.
+func expandHome(p string) string {
+	rest, ok := strings.CutPrefix(p, "~/")
+	if !ok {
+		return p
+	}
+	home := homeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, rest)
+}
+
+// notOptions keeps the paths relative but prefixes ./ to those that start with - or +, so
+// a file named -rf or +!cmd (nvim runs +cmd) is not read as an option.
+func notOptions(files []string) []string {
+	out := make([]string, len(files))
+	for i, f := range files {
+		if strings.HasPrefix(f, "-") || strings.HasPrefix(f, "+") {
+			f = "./" + f
+		}
+		out[i] = f
+	}
+	return out
+}
+
+// abs makes the files absolute: a detached or sandboxed application may not share the
+// working directory.
+func abs(files []string) []string {
+	out := make([]string, len(files))
+	for i, f := range files {
+		if p, err := filepath.Abs(f); err == nil {
+			f = p
+		}
+		out[i] = f
+	}
+	return out
+}
+
+// run starts l: in this terminal and waits for it, or detached in its own session.
+func (l launch) run() error {
+	c := exec.Command(l.argv[0], l.argv[1:]...)
+	c.Env = append(os.Environ(), l.env...)
+	if l.detach {
+		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := c.Start(); err != nil {
+			return err
+		}
+		return c.Process.Release()
+	}
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// The terminal sends ^C and ^\ to the application too: let it decide, and wait for it,
+	// instead of exiting and leaving it on the terminal. Notify, unlike Ignore, does not
+	// pass an ignored signal on to the application.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGQUIT)
+	defer signal.Stop(sigs)
+	return c.Run()
+}
+
+// String returns l as a shell command line, for -n.
+func (l launch) String() string {
+	ws := slices.Concat(l.env, l.argv)
+	for i, w := range ws {
+		ws[i] = quote(w)
+	}
+	s := l.name + ": " + strings.Join(ws, " ")
+	if l.detach {
+		s += " &"
+	}
+	return s
+}
+
+func quote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
+		return s
+	}
+	if q := shown(s); q != s {
+		// $'' (bash, zsh) reads the Go escapes. ' as \047, not \': a shell without $'' then
+		// reads one literal word instead of ending the quote early.
+		return "$'" + strings.ReplaceAll(q[1:len(q)-1], "'", `\047`) + "'"
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// shown returns s, Go-quoted when it holds a rune that is not printable: a file name can
+// carry escape sequences the terminal would run.
+func shown(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return !strconv.IsPrint(r) }) < 0 {
+		return s
+	}
+	return strconv.Quote(s)
+}

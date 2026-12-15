@@ -1,0 +1,105 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/piouPiouM/ouvrir/internal/ouvrir"
+)
+
+func newRootCmd() *cobra.Command {
+	var dryRun bool
+	root := &cobra.Command{
+		Use:   "ouvrir FILE...",
+		Short: "Open files with the default application of their type",
+		Long: `Open each file with the default application of its type, as the configuration
+says:
+  ` + configPathOrError() + `
+
+The type comes from the file name and content (xdg-mime). The rules that match it
+rank by file name glob, then MIME type, then MIME glob, then "*"; the file opens
+with the first installed application. xdg-open always comes last: without a
+configuration, every file opens with it.
+
+Files with the same application open together. Terminal applications (cmd,
+shell) run in this terminal, and ouvrir waits for them. GUI applications (gui,
+flatpak, appimage, desktop) are detached: the prompt comes back at once, and
+their output is dropped. A missing file only gets a warning, so an editor can
+create it.
+
+A file named like a command opens with its path, or after --.
+
+Exit status:
+  0      every application started
+  1      a configuration error, or an application that could not start
+  2      a usage error
+  130    the pick or the confirmation was cancelled
+  128+N  a terminal application was killed by signal N; after ctrl+c, the
+         remaining files do not open
+  N      the exit status of a terminal application that failed`,
+		Example: `  ouvrir notes.md              open with the default application
+  ouvrir notes.md img.png      each with its own, together when it is the same
+  ouvrir -n notes.md           print the command instead of running it
+  ouvrir pick notes.md         choose the application in a list
+  ouvrir init                  write a configuration from the system defaults
+  ouvrir ./check               open a file named like a command
+  ouvrir -- check              the same`,
+		Args:              usage(cobra.MinimumNArgs(1)),
+		ValidArgsFunction: completeFiles, // without it, cobra offers only the commands first
+		// SuggestionsFor reads it as is; only cobra's own path, which ArbitraryArgs skips, defaults it.
+		SuggestionsMinimumDistance: 2,
+		Version:                    ouvrir.Version(), // adds -v and --version
+		SilenceUsage:               true,
+		SilenceErrors:              true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := mistypedCommand(cmd, args); err != nil {
+				return err
+			}
+			return ouvrir.Open(args, false, options(cmd, dryRun))
+		},
+	}
+	root.Flags().BoolVarP(&dryRun, "dry-run", "n", false, "print each command, as a shell line, instead of running it")
+	root.Flags().SetInterspersed(false) // after the first file, a file named -n is a file
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
+	root.AddCommand(newPickCmd(), newCheckCmd(), newInitCmd(), newSchemaCmd())
+	return root
+}
+
+// mistypedCommand fails when the only argument is no file but looks like a command,
+// such as chekc: ArbitraryArgs turns off cobra's own suggestions. After --, it is a file.
+func mistypedCommand(cmd *cobra.Command, args []string) error {
+	if len(args) != 1 || cmd.ArgsLenAtDash() >= 0 || fileExists(args[0]) {
+		return nil
+	}
+	if s := cmd.SuggestionsFor(args[0]); len(s) > 0 {
+		return usageError{fmt.Errorf("unknown command %q, did you mean %s? To open a file of that name: ouvrir ./%s", args[0], strings.Join(s, " or "), args[0])}
+	}
+	return nil
+}
+
+func fileExists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// options returns the options of a command, its output included.
+func options(cmd *cobra.Command, dryRun bool) ouvrir.Options {
+	return ouvrir.Options{DryRun: dryRun, Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr()}
+}
+
+// configPathOrError returns the configuration path for the help, or why there is none.
+func configPathOrError() string {
+	path, err := ouvrir.ConfigPath()
+	if err != nil {
+		return err.Error()
+	}
+	return path
+}
+
+// completeFiles lets the shell complete file names.
+func completeFiles(*cobra.Command, []string, string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	return nil, cobra.ShellCompDirectiveDefault
+}

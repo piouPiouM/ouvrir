@@ -1,0 +1,354 @@
+package ouvrir
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func mustParse(t *testing.T, yaml string) *Config {
+	t.Helper()
+	c, err := parseConfig(strings.NewReader(yaml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestRank(t *testing.T) {
+	tests := []struct {
+		name       string
+		patterns   []string
+		mime, base string
+		want       int
+		ok         bool
+	}{
+		{"extension, any case", []string{".md"}, "text/markdown", "B.MD", 0, true},
+		{"double extension", []string{".tar.gz"}, "application/x-compressed-tar", "a.tar.gz", 0, true},
+		{"misdetected .tsx by name", []string{"text/*", ".tsx"}, "application/x-tiled-tsx", "app.tsx", 0, true},
+		{"exact MIME", []string{"text/markdown"}, "text/markdown", "a.md", 1, true},
+		{"MIME glob", []string{"text/*"}, "text/x-python", "a.py", 2, true},
+		{"best of the patterns", []string{"text/*", "text/markdown"}, "text/markdown", "a.md", 1, true},
+		{"every file", []string{"*"}, "", "x", 3, true},
+		{"missing file: no MIME type", []string{"text/*"}, "", "new.py", 0, false},
+		{"other extension", []string{".md"}, "text/plain", "a.mdx.txt", 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := rank(tt.patterns, tt.mime, tt.base)
+			if ok != tt.ok || (ok && got != tt.want) {
+				t.Errorf("rank() = %d, %v; want %d, %v", got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}
+
+func TestCandidates(t *testing.T) {
+	c := mustParse(t, `
+apps:
+  nvim: nvim
+  ghostwriter: { flatpak: org.kde.ghostwriter }
+  editor: { gui: gnome-text-editor }
+  missing: { flatpak: org.example.Missing }
+rules:
+  - match: [text/*]
+    with: [editor, nvim]
+  - match: [.md]
+    with: [missing, ghostwriter, nvim]
+`)
+	installed := func(n string) bool { return n != "missing" }
+	got := c.candidates("text/markdown", "a.md", installed)
+	want := []string{"ghostwriter", "nvim", "editor", "xdg-open"}
+	if !slices.Equal(got, want) {
+		t.Errorf("candidates() = %v, want %v", got, want)
+	}
+	if got := c.candidates("", "unknown", installed); !slices.Equal(got, []string{"xdg-open"}) {
+		t.Errorf("candidates() of an unknown file = %v, want [xdg-open]", got)
+	}
+}
+
+func TestConfigErrors(t *testing.T) {
+	tests := map[string]string{
+		"unknown top-level key": "app: {}",
+		"unknown app key":       "apps: { x: { cmd: a, each: true, eatch: true } }",
+		"two kinds":             "apps: { x: { cmd: a, gui: b } }",
+		"no kind":               "apps: { x: { each: true } }",
+		"args of desktop":       "apps: { x: { desktop: a, args: [b] } }",
+		"unknown app in a rule": "rules: [{ match: [.md], with: [nvim] }]",
+		"rule without with":     "apps: { nvim: nvim }\nrules: [{ match: [.md] }]",
+		"unknown rule key":      "apps: { nvim: nvim }\nrules: [{ match: [.md], with: [nvim], wiht: [nvim] }]",
+	}
+	for name, yaml := range tests {
+		t.Run(name, func(t *testing.T) {
+			if _, err := parseConfig(strings.NewReader(yaml)); err == nil {
+				t.Error("parseConfig() succeeded, want an error")
+			}
+		})
+	}
+}
+
+func TestLaunches(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_DATA_HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, "applications"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "applications", "org.example.App.desktop"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := mustParse(t, `
+apps:
+  nvim: nvim
+  jless: { cmd: jless --yaml, each: true }
+  list: { shell: unzip -l %f | less }
+  edit: { shell: vi }
+  quoted: { shell: diff "%F" '%f' }
+  gw: { flatpak: org.kde.ghostwriter }
+  ob: { appimage: ~/ob.appimage, args: [--no-sandbox], env: { B: "2", A: "1" } }
+  app: { desktop: org.example.App, each: true }
+`)
+	files := []string{"a b.md", "c.md"}
+	tests := []struct{ app, want string }{
+		{"nvim", "nvim: nvim 'a b.md' c.md"},
+		{"jless", "jless: jless --yaml 'a b.md'\njless: jless --yaml c.md"},
+		{"list", `list: sh -c 'unzip -l "$1" | less' list 'a b.md'` + "\n" + `list: sh -c 'unzip -l "$1" | less' list c.md`},
+		{"edit", `edit: sh -c 'vi "$@"' edit 'a b.md' c.md`},
+		{"quoted", `quoted: sh -c 'diff "$@" "$1"' quoted 'a b.md'` + "\n" + `quoted: sh -c 'diff "$@" "$1"' quoted c.md`},
+		{"gw", "gw: flatpak run --file-forwarding org.kde.ghostwriter @@ '" + dir + "/a b.md' " + dir + "/c.md @@ &"},
+		{"ob", "ob: A=1 B=2 " + dir + "/ob.appimage --no-sandbox '" + dir + "/a b.md' " + dir + "/c.md &"},
+		{"app", "app: gio launch " + dir + "/applications/org.example.App.desktop '" + dir + "/a b.md' " + dir + "/c.md &"},
+		{"xdg-open", "xdg-open: xdg-open '" + dir + "/a b.md' &\nxdg-open: xdg-open " + dir + "/c.md &"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.app, func(t *testing.T) {
+			var got []string
+			for _, l := range c.Apps[tt.app].launches(tt.app, files) {
+				got = append(got, l.String())
+			}
+			if s := strings.Join(got, "\n"); s != tt.want {
+				t.Errorf("launches() =\n%s\nwant\n%s", s, tt.want)
+			}
+		})
+	}
+	// File names that look like options reach terminal apps as paths.
+	// And escape sequences in them do not reach the terminal.
+	if got := c.Apps["nvim"].launch("nvim", []string{"+!sh", "-x", "a-b", "it's\x1b[2J"}).String(); got != `nvim: nvim './+!sh' ./-x a-b $'it\047s\x1b[2J'` {
+		t.Errorf("launch() = %s", got)
+	}
+	if got := listFiles([]string{"a.md", "b\x1b]0;x\a.md", "c.md"}, 2); got != "a.md\n\"b\\x1b]0;x\\a.md\"\n… 1 more" {
+		t.Errorf("listFiles() = %q", got)
+	}
+}
+
+// TestNoWorkingDirectoryLookup checks that an unset $HOME, or relative or empty XDG
+// entries, never make ouvrir read its configuration, a desktop entry or a ~/ program
+// from the working directory, which a cloned repository controls.
+func TestNoWorkingDirectoryLookup(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, p := range []string{".config/ouvrir/config.yaml", "applications/evil.desktop", "bin/tool", "~/bin/tool"} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o700); err != nil { //nolint:gosec // the tool must look executable
+			t.Fatal(err)
+		}
+	}
+	tests := []struct{ name, home, configHome, dataHome, dataDirs string }{
+		{"no HOME", "", "", "", "/usr/share"},
+		{"relative HOME", ".", "", "", "/usr/share"},
+		{"relative XDG", dir + "/nowhere", ".config", ".", "applications/..:/usr/share"},
+		{"empty XDG_DATA_DIRS entry", dir + "/nowhere", "", "", ":/usr/share"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("HOME", tt.home)
+			t.Setenv("XDG_CONFIG_HOME", tt.configHome)
+			t.Setenv("XDG_DATA_HOME", tt.dataHome)
+			t.Setenv("XDG_DATA_DIRS", tt.dataDirs)
+			if p, err := ConfigPath(); err == nil && !filepath.IsAbs(p) {
+				t.Errorf("ConfigPath() = %q, want an absolute path or an error", p)
+			}
+			if p := desktopFile("evil"); p != "" {
+				t.Errorf("desktopFile() = %q, want none", p)
+			}
+			if (App{AppImage: "~/bin/tool", kind: "appimage", value: "~/bin/tool"}).installed() {
+				t.Error("a ~/ program resolved in the working directory")
+			}
+		})
+	}
+}
+
+// TestSchema keeps config.schema.json in step with the structs, and with the example.
+func TestSchema(t *testing.T) {
+	var s struct {
+		Properties  map[string]any
+		Definitions map[string]struct{ Properties map[string]any }
+	}
+	if err := json.Unmarshal(schema, &s); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name   string
+		schema map[string]any
+		keys   []string
+	}{
+		{"config", s.Properties, yamlKeys(Config{})},
+		{"rule", s.Definitions["rule"].Properties, yamlKeys(Rule{})},
+		{"app", s.Definitions["appObject"].Properties, yamlKeys(App{})},
+	} {
+		got := slices.Sorted(func(yield func(string) bool) {
+			for k := range tt.schema {
+				if !yield(k) {
+					return
+				}
+			}
+		})
+		if want := slices.Sorted(slices.Values(tt.keys)); !slices.Equal(got, want) {
+			t.Errorf("schema %s keys = %v, struct keys = %v", tt.name, got, want)
+		}
+	}
+	example := filepath.Join("..", "..", "config.example.yaml")
+	if !fileExists(example) {
+		t.Fatalf("%s: missing", example) // loadConfig would read it as empty
+	}
+	if _, err := loadConfig(example); err != nil {
+		t.Errorf("config.example.yaml: %v", err)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestMapParallel(t *testing.T) {
+	items := make([]string, 100)
+	for i := range items {
+		items[i] = strings.Repeat("x", i)
+	}
+	got := mapParallel(items, strings.ToUpper)
+	for i, s := range got {
+		if s != strings.ToUpper(items[i]) {
+			t.Fatalf("mapParallel()[%d] = %q, want %q", i, s, strings.ToUpper(items[i]))
+		}
+	}
+}
+
+// TestInterrupt checks that an application killed by ctrl+c stops the other runs, and
+// that ouvrir exits as a shell would.
+func TestInterrupt(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := os.MkdirAll("ouvrir", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	config := `apps:
+  stop: { shell: 'echo "$1" >> log; kill -INT $$', each: true }
+rules:
+  - { match: [.txt], with: [stop] }
+`
+	if err := os.WriteFile("ouvrir/config.yaml", []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var exit *ExitError
+	if err := Open([]string{"a.txt", "b.txt"}, false, Options{Out: io.Discard, Err: io.Discard}); !errors.As(err, &exit) || exit.Code != 130 {
+		t.Errorf("Open() = %v, want exit status 130", err)
+	}
+	log, err := os.ReadFile("log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(log) != "a.txt\n" {
+		t.Errorf("runs = %q, want only a.txt", log)
+	}
+}
+
+// TestInit checks -init: mimeapps.list precedence, installed apps only, files only, and
+// the old configuration kept as .bak.
+func TestInit(t *testing.T) {
+	dir := t.TempDir()
+	cfg, data := filepath.Join(dir, "cfg"), filepath.Join(dir, "data")
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("XDG_CONFIG_DIRS", filepath.Join(dir, "none"))
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv("XDG_DATA_DIRS", filepath.Join(dir, "none"))
+	t.Setenv("XDG_CURRENT_DESKTOP", "Test")
+	files := map[string]string{
+		"cfg/test-mimeapps.list": "[Default Applications]\ntext/markdown=editor.desktop\n",
+		"cfg/mimeapps.list": "# comment\n[Default Applications]\ntext/markdown=viewer.desktop\n" +
+			"application/pdf=gone.desktop;viewer.desktop;\nx-scheme-handler/http=viewer.desktop\n" +
+			"[Added Associations]\napplication/pdf=editor.desktop;viewer.desktop;dropped.desktop\n" +
+			"[Removed Associations]\napplication/pdf=dropped.desktop;\n",
+		"data/applications/editor.desktop":  "",
+		"data/applications/viewer.desktop":  "",
+		"data/applications/dropped.desktop": "",
+		"cfg/ouvrir/config.yaml":            "apps: {}\n",
+	}
+	for p, content := range files {
+		p = filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Init(true, "", Options{Out: io.Discard, Err: io.Discard}); err != nil {
+		t.Fatalf("Init() = %v", err)
+	}
+	// A preview saved to a new file needs no confirmation, so no terminal.
+	copyPath := filepath.Join(dir, "copies", "ouvrir.yaml")
+	if err := Init(false, copyPath, Options{Out: io.Discard, Err: io.Discard}); err != nil {
+		t.Fatalf("Init(output) = %v", err)
+	}
+	preview, written := new(strings.Builder), readFile(t, copyPath)
+	if err := Init(false, "", Options{DryRun: true, Out: preview, Err: io.Discard}); err != nil || written != preview.String() {
+		t.Errorf("saved preview differs from the -n output (%v)", err)
+	}
+	if err := Init(true, dir, Options{Out: io.Discard, Err: io.Discard}); err == nil || !strings.Contains(err.Error(), "is a directory") {
+		t.Errorf("Init(directory) = %v, want a directory error", err)
+	}
+	path := filepath.Join(cfg, "ouvrir", "config.yaml")
+	if got, _ := os.ReadFile(path); !strings.HasPrefix(string(got), "# yaml-language-server: $schema=https://") {
+		t.Errorf("modeline = %.80q, want the schema URL", got)
+	}
+	c, err := loadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := func(string) bool { return true }
+	for _, tt := range []struct{ mime, base, want string }{
+		{"text/markdown", "a.md", "editor viewer xdg-open"},
+		{"application/pdf", "a.pdf", "viewer editor xdg-open"},
+		{"x-scheme-handler/http", "", "xdg-open"},
+	} {
+		if got := strings.Join(c.candidates(tt.mime, tt.base, all), " "); got != tt.want {
+			t.Errorf("candidates(%s) = %s, want %s", tt.mime, got, tt.want)
+		}
+	}
+	// A second run keeps the backup of the hand-written file.
+	if _, err := writeConfig(path, []byte("apps: {}\n# second\n"), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	backups, err := filepath.Glob(path + ".*.bak")
+	if err != nil || len(backups) != 2 {
+		t.Fatalf("backups = %v, %v, want 2", backups, err)
+	}
+	if old, err := os.ReadFile(backups[0]); err != nil || string(old) != "apps: {}\n" {
+		t.Errorf("first backup = %q, %v, want the hand-written file", old, err)
+	}
+}

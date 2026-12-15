@@ -1,0 +1,118 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ouvrir configuration",
+  "description": "The applications ouvrir offers by file type: ~/.config/ouvrir/config.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "apps": {
+      "description": "The applications, by the name rules use. A string is a terminal command.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/definitions/app" }
+    },
+    "rules": {
+      "description": "File types and their applications. For a file, the best match ranks first: file name, then MIME type, then MIME glob, then *. Within a rank, the rule order wins. xdg-open always comes last.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/rule" }
+    }
+  },
+  "definitions": {
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["match", "with"],
+      "properties": {
+        "match": {
+          "description": "File types: a MIME type (text/markdown), a MIME glob (image/*), a file name glob (.md stands for *.md, case ignored), or \"*\" for every file. `gio mime TYPE` and `xdg-mime query filetype FILE` help find them.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1, "examples": [".md", "text/markdown", "image/*", "inode/directory", "\"*\""] }
+        },
+        "with": {
+          "description": "Names of applications under apps, the default first. Only the installed ones are offered.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "app": {
+      "oneOf": [
+        {
+          "description": "A terminal command, the files appended: shorthand for { cmd: ... }.",
+          "type": "string",
+          "minLength": 1,
+          "examples": ["nvim", "bat --paging=always"]
+        },
+        { "$ref": "#/definitions/appObject" }
+      ]
+    },
+    "appObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        { "required": ["cmd"] },
+        { "required": ["gui"] },
+        { "required": ["shell"] },
+        { "required": ["flatpak"] },
+        { "required": ["appimage"] },
+        { "required": ["desktop"] }
+      ],
+      "properties": {
+        "cmd": {
+          "description": "Terminal command, run in this terminal, the files appended. Split on spaces: use shell for quotes or pipes.",
+          "type": "string",
+          "minLength": 1,
+          "examples": ["nvim", "jless --yaml"]
+        },
+        "gui": {
+          "description": "Command of a GUI application, detached from the terminal, the files appended.",
+          "type": "string",
+          "minLength": 1,
+          "examples": ["loupe", "gnome-text-editor"]
+        },
+        "shell": {
+          "description": "Command run by sh in this terminal. %F is all the files, %f one file, in one run per file. Without them, the files are appended.",
+          "type": "string",
+          "minLength": 1,
+          "examples": ["unzip -l %f | less", "tar -xvf %f"]
+        },
+        "flatpak": {
+          "description": "Flatpak app ID, run detached. The files reach the sandbox through the document portal: flatpak run --file-forwarding ID @@ FILE... @@.",
+          "type": "string",
+          "minLength": 1,
+          "examples": ["org.kde.ghostwriter"]
+        },
+        "appimage": {
+          "description": "Path of an AppImage, run detached. ~ is expanded.",
+          "type": "string",
+          "minLength": 1,
+          "examples": ["~/AppImages/obsidian.appimage"]
+        },
+        "desktop": {
+          "description": "Desktop entry ID: its file name without .desktop. Launched by gio launch, as a file manager does, with its Exec line: flatpak, snap and AppImage wrappers included. For GUI applications: Terminal=true opens a new terminal. `gio mime TYPE` lists the IDs for a type.",
+          "type": "string",
+          "minLength": 1,
+          "examples": ["org.gnome.Loupe", "org.kde.ghostwriter", "firefox_firefox"]
+        },
+        "args": {
+          "description": "Arguments after the command and before the files. Not for shell nor desktop.",
+          "type": "array",
+          "items": { "type": "string" },
+          "examples": [["--no-sandbox"]]
+        },
+        "env": {
+          "description": "Environment variables of the application.",
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "examples": [{ "DESKTOPINTEGRATION": "1" }]
+        },
+        "each": {
+          "description": "Run once per file, for an application that opens one file. Implied by %f in shell; desktop entries decide it themselves.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    }
+  }
+}
