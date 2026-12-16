@@ -1,0 +1,252 @@
+// Command genlogo composes the square ouvrir icon with its wordmark into a
+// horizontal PNG lockup with a transparent background.
+package main
+
+import (
+	"bytes"
+	"encoding/xml"
+	"errors"
+	"flag"
+	"fmt"
+	"html"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+type svgRoot struct {
+	XMLName xml.Name `xml:"svg"`
+	ViewBox string   `xml:"viewBox,attr"`
+	Inner   string   `xml:",innerxml"`
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	svgPath := flag.String("svg", "", "Path to the square icon SVG file (required)")
+	title := flag.String("title", "ouvrir", "Main brand title")
+	subtitle := flag.String("subtitle", "Your CLI File Dispatcher", "Subtitle text")
+	height := flag.Int("size", 256, "Output PNG height in pixels (width scales proportionally)")
+	output := flag.String("out", "logo.png", "Output PNG file path")
+	darkText := flag.Bool("dark-mode", false, "Use light text for dark backgrounds")
+	fontsDir := flag.String("fonts", "", "Directory of extra font files, as fetch-fonts.sh downloads them (default: system fonts only)")
+	flag.Parse()
+
+	if *svgPath == "" {
+		flag.Usage()
+		return errors.New("-svg flag is required")
+	}
+
+	rawSVG, err := os.ReadFile(*svgPath)
+	if err != nil {
+		return fmt.Errorf("reading SVG: %w", err)
+	}
+
+	var parsed svgRoot
+	if err := xml.Unmarshal(rawSVG, &parsed); err != nil {
+		return fmt.Errorf("parsing SVG: %w", err)
+	}
+
+	vb := parsed.ViewBox
+	if vb == "" {
+		vb = "0 0 400 400"
+	}
+
+	// Base coordinate system: 180 units tall
+	const baseH = 180.0
+	const iconSize = 152.0
+	const iconPad = 14.0
+	const textStartX = iconPad + iconSize + 36.0
+
+	// Estimate text width to dynamically size the horizontal viewBox
+	titleWidth := float64(len([]rune(*title))) * 39.5
+	subWidth := float64(len([]rune(*subtitle))) * 7.8
+	maxTextW := titleWidth
+	if subWidth > maxTextW {
+		maxTextW = subWidth
+	}
+	if maxTextW < 200 {
+		maxTextW = 200
+	}
+
+	totalW := int(textStartX + maxTextW + 32.0)
+	totalH := int(baseH)
+	outW := int(float64(*height) * (float64(totalW) / baseH))
+
+	titleColor := "#0B0F19"
+	subColor := "#64748B"
+	if *darkText {
+		titleColor = "#F8FAFC"
+		subColor = "#94A3B8"
+	}
+
+	// Prefix IDs in inner SVG to prevent collisions if embedded
+	// and rewrite every url(#id) and href="#id" reference to match.
+	reID := regexp.MustCompile(`id="([^"]+)"`)
+	innerSVG := reID.ReplaceAllString(parsed.Inner, `id="icon_$1"`)
+	reRef := regexp.MustCompile(`(url\(\s*['"]?#|href="#)`)
+	innerSVG = reRef.ReplaceAllString(innerSVG, `${1}icon_`)
+
+	composedSVG := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d">
+  <defs>
+    <style>
+      .brand-title {
+        font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
+        font-weight: 800;
+        font-size: 68px;
+        fill: %s;
+        letter-spacing: -2.5px;
+      }
+      .brand-sub {
+        font-family: "Space Grotesk", "Fira Code", "DejaVu Sans", sans-serif;
+        font-weight: 700;
+        font-size: 11px;
+        fill: %s;
+        letter-spacing: 2.2px;
+      }
+    </style>
+  </defs>
+
+  <!-- Embedded Square Icon -->
+  <svg x="%.0f" y="%.0f" width="%.0f" height="%.0f" viewBox="%s">
+    %s
+  </svg>
+
+  <!-- Typography Lockup: the title x offsets the side bearing of its first glyph at 68px, so both lines start on the same ink edge -->
+
+  <g transform="translate(%.0f, 104)">
+    <text x="-3.6" class="brand-title">%s</text>
+    <text y="28" class="brand-sub">%s</text>
+  </g>
+</svg>`,
+		totalW, totalH, outW, *height,
+		titleColor, subColor,
+		iconPad, iconPad, iconSize, iconSize, vb, innerSVG,
+		textStartX, html.EscapeString(*title), html.EscapeString(strings.ToUpper(*subtitle)),
+	)
+
+	tmpFile, err := os.CreateTemp("", "ouvrir-lockup-*.svg")
+	if err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+	defer func() { _ = os.Remove(tmpFile.Name()) }()
+
+	if _, err := tmpFile.WriteString(composedSVG); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("writing temp SVG: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("closing temp SVG: %w", err)
+	}
+
+	absOut, err := filepath.Abs(*output)
+	if err != nil {
+		return fmt.Errorf("resolving output path: %w", err)
+	}
+	if err := renderPNG(tmpFile.Name(), absOut, *fontsDir, *height); err != nil {
+		return fmt.Errorf("rendering: %w", err)
+	}
+	if err := optimizePNG(absOut); err != nil {
+		return fmt.Errorf("optimizing: %w", err)
+	}
+
+	fmt.Printf("Generated %s (%dx%d px, transparent background)\n", *output, outW, *height)
+	return nil
+}
+
+// optimizePNG losslessly recompresses pngFile in place with oxipng, when it is installed.
+func optimizePNG(pngFile string) error {
+	if _, err := exec.LookPath("oxipng"); err != nil {
+		fmt.Fprintln(os.Stderr, "oxipng not found in PATH: PNG left unoptimized")
+		return nil
+	}
+	out, err := exec.Command("oxipng", "--opt", "max", "--strip", "safe", "--alpha", "--quiet", pngFile).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("oxipng: %w (%s)", err, out)
+	}
+	return nil
+}
+
+// fontconfigFile writes a fontconfig configuration adding fontsDir to the system fonts,
+// for the renderers that find fonts through fontconfig. The caller removes the file.
+func fontconfigFile(fontsDir string) (string, error) {
+	f, err := os.CreateTemp("", "genlogo-fonts-*.conf")
+	if err != nil {
+		return "", fmt.Errorf("creating fontconfig file: %w", err)
+	}
+	conf := fmt.Sprintf(`<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+  <dir>%s</dir>
+</fontconfig>
+`, html.EscapeString(fontsDir))
+	if _, err := f.WriteString(conf); err != nil {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+		return "", fmt.Errorf("writing fontconfig file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(f.Name())
+		return "", fmt.Errorf("closing fontconfig file: %w", err)
+	}
+	return f.Name(), nil
+}
+
+// renderPNG tries resvg, rsvg-convert, inkscape, or ImageMagick in order of rendering fidelity.
+// A non-empty fontsDir adds its fonts to the system ones.
+func renderPNG(svgFile, pngFile, fontsDir string, height int) error {
+	type renderer struct {
+		bin  string
+		args []string
+	}
+
+	env := os.Environ()
+	var resvgFonts []string
+	if fontsDir != "" {
+		absFonts, err := filepath.Abs(fontsDir)
+		if err != nil {
+			return fmt.Errorf("resolving fonts directory: %w", err)
+		}
+		if info, err := os.Stat(absFonts); err != nil || !info.IsDir() {
+			return fmt.Errorf("fonts directory %s not found: run fetch-fonts.sh", absFonts)
+		}
+		confFile, err := fontconfigFile(absFonts)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = os.Remove(confFile) }()
+		env = append(env, "FONTCONFIG_FILE="+confFile)
+		resvgFonts = []string{"--use-fonts-dir", absFonts}
+	}
+
+	candidates := []renderer{
+		{"resvg", append(resvgFonts, "-h", fmt.Sprint(height), svgFile, pngFile)},
+		{"rsvg-convert", []string{"-f", "png", "-h", fmt.Sprint(height), "-o", pngFile, svgFile}},
+		{"inkscape", []string{svgFile, "--export-type=png", "--export-background-opacity=0", fmt.Sprintf("--export-height=%d", height), "-o", pngFile}},
+		{"magick", []string{"-background", "none", "-density", "300", svgFile, "-resize", fmt.Sprintf("x%d", height), pngFile}},
+	}
+
+	var stderr bytes.Buffer
+	for _, c := range candidates {
+		if _, err := exec.LookPath(c.bin); err == nil {
+			cmd := exec.Command(c.bin, c.args...)
+			cmd.Env = env
+			cmd.Stderr = &stderr
+			if err := cmd.Run(); err != nil {
+				return fmt.Errorf("%s: %w (%s)", c.bin, err, stderr.String())
+			}
+			return nil
+		}
+	}
+
+	return fmt.Errorf("no SVG renderer found in PATH (install resvg, librsvg/rsvg-convert, inkscape, or imagemagick)")
+}

@@ -4,6 +4,9 @@
 /ouvrir
 *.test
 
+# Logo fonts, downloaded by internal/tools/genlogo/fetch-fonts.sh
+/internal/tools/genlogo/fonts/
+
 # Coverage
 *.out
 coverage.html

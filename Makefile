@@ -1,7 +1,7 @@
 BINARY_NAME := ouvrir
 GO := go
 
-.PHONY: all build install test lint fmt clean help
+.PHONY: all build install test lint fmt fonts logo clean help
 
 all: lint test build
 
@@ -25,6 +25,15 @@ lint:
 fmt:
 	gofmt -s -w .
 	$(GO) vet ./...
+
+## fonts: Download the logo fonts into internal/tools/genlogo/fonts/
+fonts:
+	internal/tools/genlogo/fetch-fonts.sh
+
+## logo: Generate the light and dark PNG logos into assets/
+logo: fonts
+	$(GO) run ./internal/tools/genlogo -svg assets/ouvrir-logo.svg -fonts internal/tools/genlogo/fonts -size 400 -out assets/ouvrir-logo-light.png
+	$(GO) run ./internal/tools/genlogo -svg assets/ouvrir-logo.svg -fonts internal/tools/genlogo/fonts -size 400 -dark-mode -out assets/ouvrir-logo-dark.png
 
 ## clean: Remove build artifacts
 clean:
