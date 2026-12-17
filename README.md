@@ -22,10 +22,20 @@ terminal; GUI applications are detached from it.
 
 ## Install
 
-Needs Linux with `xdg-mime` (xdg-utils). The `desktop` kind needs `gio` (GLib), or
-`gapplication` (GLib) for a `DBusActivatable` entry, the `flatpak` kind `flatpak`. An
-application whose program is missing is not offered: `ouvrir check` marks it ✗, and `-v`
-says why.
+Needs Linux, and a tool for MIME types: the first of `gio` (GLib), `xdg-mime` (xdg-utils) and
+`file`. `file` reads the content only: Markdown is `text/plain` to it.
+
+Each tool below is optional: the first one found runs, and an application that none can run is
+not offered. `ouvrir check` marks it ✗ (`-v` says why), and fails without a MIME tool.
+
+| For | Tools, first found wins |
+|---|---|
+| `desktop` kind | `gio launch` (GLib 2.68), `gtk-launch` (GTK 3); a `DBusActivatable` entry: `gapplication` (GLib), or `flatpak` for a flatpak |
+| `flatpak` kind | `flatpak` |
+| `xdg-open`, the last resort | `xdg-open` (xdg-utils), `gio open`, `kde-open`, `kde-open5` |
+
+`kioclient exec` and `exo-open` are not used: they run the executable or the `.desktop`
+launcher they are asked to open.
 
 With [mise](https://mise.jdx.dev), from the prebuilt binaries of the
 [releases](https://github.com/pioupioum/ouvrir/releases):
@@ -147,7 +157,7 @@ Each application under `apps` has one kind:
 | `shell` | `sh -c` in this terminal | `%F` all, `%f` one per run; appended without them |
 | `flatpak` | detached: `flatpak run --file-forwarding ID @@ … @@` | through the document portal |
 | `appimage` | detached, `~` expanded | appended, absolute |
-| `desktop` | `gio launch`, as a file manager does. A `DBusActivatable` entry: `flatpak run` as the `flatpak` kind for a flatpak, `gapplication launch` otherwise | as its `Exec` line says; as the `flatpak` kind; over D-Bus |
+| `desktop` | `gio launch` or `gtk-launch`, as a file manager does. A `DBusActivatable` entry: `flatpak run` as the `flatpak` kind for a flatpak, `gapplication launch` otherwise | as its `Exec` line says; as the `flatpak` kind; over D-Bus |
 
 `desktop` reuses the application's `.desktop` entry, wrappers included (flatpak, snap,
 AppImage). `gio mime TYPE` lists the desktop IDs for a type. Keep it for GUI
@@ -167,7 +177,7 @@ YAML reads them as aliases.
 
 For a file, the best match ranks first: file name, then MIME type, then MIME glob, then
 `*`. Within a rank, the rule order wins. `xdg-open` always comes last. The MIME type
-comes from `xdg-mime query filetype`.
+comes from `gio info`, `xdg-mime query filetype` or `file --mime-type`.
 
 ### From the system defaults
 

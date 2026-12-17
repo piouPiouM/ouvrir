@@ -3,6 +3,7 @@ package ouvrir
 import (
 	"os/exec"
 	"path"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -62,7 +63,7 @@ func (c *Config) candidates(mime, base string, installed func(string) bool) []st
 }
 
 // mapParallel returns f of each item, in order, with at most one call per CPU at a time:
-// each xdg-mime run takes tens of milliseconds, mostly waiting on its shell script.
+// each MIME tool run takes milliseconds, xdg-mime tens, mostly waiting on its shell script.
 func mapParallel(items []string, f func(string) string) []string {
 	out := make([]string, len(items))
 	sem := make(chan struct{}, runtime.NumCPU())
@@ -78,12 +79,39 @@ func mapParallel(items []string, f func(string) string) []string {
 	return out
 }
 
-// mimeType returns the MIME type of file from the shared MIME database, by name then by
-// content, or "" for a missing file. file(1) would say text/plain for Markdown.
+// mimeTools print the MIME type of a file, best first. gio and xdg-mime read the shared MIME
+// database, by name then by content, as desktops do; xdg-mime wraps gio or KDE's tool, in
+// a shell script. file reads the content only: it says text/plain for Markdown.
+var mimeTools = [][]string{
+	{"gio", "info", "-a", "standard::content-type"},
+	{"xdg-mime", "query", "filetype"},
+	{"file", "-b", "-L", "-E", "--mime-type"}, // -E: an error is not printed as the type
+}
+
+// mimeType returns the MIME type of file from the first of mimeTools found, or "" for a
+// missing file or without any.
 func mimeType(file string) string {
-	out, err := exec.Command("xdg-mime", "query", "filetype", notOptions([]string{file})[0]).Output()
+	tool, missing := firstFound(mimeTools...)
+	if missing != "" {
+		return ""
+	}
+	file = abs([]string{file})[0]
+	if !filepath.IsAbs(file) {
+		file = "./" + file // gio reads a:b.md as a URI, http:b.md too, and -b as an option
+	}
+	out, err := exec.Command(tool[0], slices.Concat(tool[1:], []string{file})...).Output() // tool shares mimeTools' array
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	s := string(out)
+	if tool[0] == "gio" {
+		// The last one: the uri and local path lines before it hold the file name.
+		const key = "standard::content-type:"
+		i := strings.LastIndex(s, key)
+		if i < 0 {
+			return ""
+		}
+		s = s[i+len(key):]
+	}
+	return strings.TrimSpace(s)
 }

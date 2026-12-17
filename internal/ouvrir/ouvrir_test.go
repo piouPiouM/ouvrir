@@ -22,6 +22,19 @@ func mustParse(t *testing.T, yaml string) *Config {
 	return c
 }
 
+// fakePath sets PATH to a new directory holding only tools: name → sh script body, which
+// exits 0 when empty.
+func fakePath(t *testing.T, tools map[string]string) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range tools {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil { //nolint:gosec // a tool must be executable
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+}
+
 func TestRank(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -99,6 +112,7 @@ func TestLaunches(t *testing.T) {
 	t.Chdir(dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("XDG_DATA_HOME", dir)
+	fakePath(t, map[string]string{"gio": "", "xdg-open": ""})
 	if err := os.MkdirAll(filepath.Join(dir, "applications"), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -157,10 +171,62 @@ apps:
 	if got := listFiles([]string{"a.md", "b\x1b]0;x\a.md", "c.md"}, 2); got != "a.md\n\"b\\x1b]0;x\\a.md\"\n… 1 more" {
 		t.Errorf("listFiles() = %q", got)
 	}
+
+	// A gio without launch, before GLib 2.68: gtk-launch, which finds the entry by ID in
+	// the directories ouvrir searched, not in a relative one.
+	fakePath(t, map[string]string{"gio": `[ "$2" != launch ]`, "gtk-launch": ""})
+	t.Setenv("XDG_DATA_DIRS", "rel:/usr/share")
+	want := "app: XDG_DATA_HOME=" + dir + " XDG_DATA_DIRS=/usr/share gtk-launch org.example.App '" + dir + "/a b.md' " + dir + "/c.md &"
+	if got := c.Apps["app"].launch("app", files).String(); got != want {
+		t.Errorf("launch() =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestFallbacks checks the tools used when the first choice is missing: for MIME types,
+// gio, then xdg-mime, then file; to open a file, xdg-open, then gio open, then kde-open.
+// gio gets an absolute path: it reads a:b.md as a URI. Its type is read after the file
+// name, which may hold "standard::content-type:" too.
+func TestFallbacks(t *testing.T) {
+	gio := `echo "local path: $4 standard::content-type: x"; echo attributes:; case "$4" in /*) echo "  standard::content-type: text/markdown";; esac`
+	for _, tt := range []struct {
+		name         string
+		tools        map[string]string
+		mime, opener string
+	}{
+		{
+			name:   "gio and xdg-open",
+			tools:  map[string]string{"gio": gio, "xdg-mime": "echo text/x-xdg", "file": "echo text/plain", "xdg-open": ""},
+			mime:   "text/markdown",
+			opener: "xdg-open",
+		},
+		{
+			name:   "xdg-mime and kde-open",
+			tools:  map[string]string{"xdg-mime": "echo text/x-xdg", "file": "echo text/plain", "kde-open": ""},
+			mime:   "text/x-xdg",
+			opener: "kde-open",
+		},
+		{
+			name:   "file and gio open",
+			tools:  map[string]string{"file": "echo text/plain", "gio": `[ "$2" != info ]`},
+			mime:   "text/plain",
+			opener: "gio open",
+		},
+		{name: "no tool", tools: map[string]string{}, mime: "", opener: "xdg-open"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fakePath(t, tt.tools)
+			if got := mimeType("a:b.md"); got != tt.mime {
+				t.Errorf("mimeType() = %q, want %q", got, tt.mime)
+			}
+			if got := mustParse(t, "").Apps["xdg-open"].value; got != tt.opener {
+				t.Errorf("opener = %q, want %q", got, tt.opener)
+			}
+		})
+	}
 }
 
 // TestMissing checks that a missing program makes an application not installed, with the
-// reason check prints, instead of a failed run.
+// reason check prints, instead of a failed run; and that check fails without a MIME tool.
 func TestMissing(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir) // empty: no program is found
@@ -199,7 +265,7 @@ apps:
 		"gw":             "flatpak: not found",
 		"gone":           "no such file",
 		"plain-appimage": "not executable",
-		"plain":          "gio: not found",
+		"plain":          "gio launch, gtk-launch: not found",
 		"bus":            "gapplication: not found",
 		"box":            "flatpak: not found",
 		"none":           "no desktop entry",
@@ -213,8 +279,9 @@ apps:
 		true:  "✗ xdg-open  gui · xdg-open  (xdg-open: not found)\n",
 	} {
 		var out bytes.Buffer
-		if err := Check(Options{Out: &out, Err: io.Discard}, verbose); err != nil {
-			t.Errorf("Check(%v) error = %v", verbose, err)
+		err := Check(Options{Out: &out, Err: io.Discard}, verbose)
+		if err == nil || !strings.Contains(err.Error(), "gio info, xdg-mime, file: not found") {
+			t.Errorf("Check(%v) error = %v, want gio info, xdg-mime, file: not found", verbose, err)
 		}
 		if !strings.HasSuffix(out.String(), want) {
 			t.Errorf("Check(%v) printed %q, want it to end with %q", verbose, out.String(), want)

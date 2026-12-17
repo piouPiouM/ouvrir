@@ -90,7 +90,7 @@
           "examples": ["~/AppImages/obsidian.appimage"]
         },
         "desktop": {
-          "description": "Desktop entry ID: its file name without .desktop. Launched by gio launch, as a file manager does, with its Exec line: flatpak, snap and AppImage wrappers included. A DBusActivatable entry is run as the flatpak kind for a flatpak, else opened over D-Bus by gapplication launch. For GUI applications: Terminal=true opens a new terminal. `gio mime TYPE` lists the IDs for a type.",
+          "description": "Desktop entry ID: its file name without .desktop. Launched by gio launch or gtk-launch, as a file manager does, with its Exec line: flatpak, snap and AppImage wrappers included. A DBusActivatable entry is run as the flatpak kind for a flatpak, else opened over D-Bus by gapplication launch. For GUI applications: Terminal=true opens a new terminal. `gio mime TYPE` lists the IDs for a type.",
           "type": "string",
           "minLength": 1,
           "examples": ["org.gnome.Loupe", "org.kde.ghostwriter", "firefox_firefox"]

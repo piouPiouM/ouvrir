@@ -19,7 +19,7 @@ func newRootCmd() *cobra.Command {
 says:
   ` + configPathOrError() + `
 
-The type comes from the file name and content (xdg-mime). The rules that match it
+The type comes from the file name and content (gio, xdg-mime or file). The rules that match it
 rank by file name glob, then MIME type, then MIME glob, then "*"; the file opens
 with the first installed application. xdg-open always comes last: without a
 configuration, every file opens with it.

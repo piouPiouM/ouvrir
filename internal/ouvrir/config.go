@@ -125,7 +125,11 @@ func parseConfig(r io.Reader) (*Config, error) {
 		c.Apps[name] = a
 	}
 	if _, ok := c.Apps["xdg-open"]; !ok {
-		c.Apps["xdg-open"] = App{GUI: "xdg-open", Each: true, kind: "gui", value: "xdg-open"}
+		// Without xdg-utils, the opener of GLib or KDE, which reads one file per run. Not
+		// kioclient exec nor exo-open: they run the executable or the launcher they open.
+		run, _ := firstFound([]string{"xdg-open"}, []string{"gio", "open"}, []string{"kde-open"}, []string{"kde-open5"})
+		cmd := strings.Join(run, " ")
+		c.Apps["xdg-open"] = App{GUI: cmd, Each: true, kind: "gui", value: cmd}
 	}
 	for i, r := range c.Rules {
 		if len(r.Match) == 0 || len(r.With) == 0 {

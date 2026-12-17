@@ -44,7 +44,8 @@ func Schema(o Options) error {
 }
 
 // Check prints the configuration path, then every application, whether it is
-// installed, and what it runs; verbose adds why it cannot run.
+// installed, and what it runs; verbose adds why it cannot run. It fails without a MIME
+// tool.
 func Check(o Options, verbose bool) error {
 	path, err := ConfigPath()
 	if err != nil {
@@ -74,6 +75,9 @@ func Check(o Options, verbose bool) error {
 		if _, err := fmt.Fprintf(o.Out, "%s %-*s  %-*s · %s%s\n", mark, width, n, kindWidth, a.kind, a.value, why); err != nil {
 			return err
 		}
+	}
+	if _, m := firstFound(mimeTools...); m != "" {
+		return fmt.Errorf("%s: install glib, xdg-utils or file, without one files match by name only, not by MIME type", m)
 	}
 	return nil
 }

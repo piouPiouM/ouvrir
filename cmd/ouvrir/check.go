@@ -17,12 +17,14 @@ installed applications are offered.
 
 An application is installed when its program is on PATH (cmd, gui, shell), its
 flatpak ID is installed (flatpak), its AppImage is executable (appimage), or its
-desktop entry exists and a program that launches it is on PATH: gio, or for a
-DBusActivatable entry gapplication, or flatpak for a flatpak one (desktop).
+desktop entry exists and a program that launches it is on PATH: gio launch or
+gtk-launch, or for a DBusActivatable entry gapplication, or flatpak for a
+flatpak one (desktop). xdg-open falls back to gio open, kde-open or kde-open5.
 
 The configuration is checked as it loads: an unknown key, an application without
 exactly one kind, or a rule without match or with, or naming an unknown
-application, fails with exit status 1.`,
+application, fails with exit status 1. So does a missing MIME tool (gio,
+xdg-mime or file): without one, files match by name only.`,
 		Example: `  ouvrir check                  see what each file type can open with
   ouvrir check | grep ✗         list the applications that are not installed
   ouvrir check -v | grep ✗      and the program each one misses`,

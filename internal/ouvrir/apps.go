@@ -58,31 +58,78 @@ func (a App) launch(name string, files []string) launch {
 	case "appimage":
 		l.argv = slices.Concat([]string{expandHome(a.value)}, a.Args, abs(files))
 	case "desktop":
-		l.argv, _ = desktopRun(a.value, files)
+		var env []string
+		l.argv, env, _ = desktopRun(a.value, files)
+		l.env = append(l.env, env...)
 	}
 	return l
 }
 
-// desktopRun returns the run that opens files with the desktop entry id, and why it cannot
-// run, or "".
-func desktopRun(id string, files []string) (argv []string, missing string) {
+// desktopRun returns the run that opens files with the desktop entry id, the environment it
+// adds, and why it cannot run, or "".
+func desktopRun(id string, files []string) (argv, env []string, missing string) {
 	p := desktopFile(id)
 	id = strings.TrimSuffix(id, ".desktop")
 	switch {
 	case desktopKey(p, "DBusActivatable") != "true":
 		// gio launch runs it as a file manager does: Exec field codes, Terminal, one run per
-		// file for %f.
-		return slices.Concat([]string{"gio", "launch", p}, abs(files)), notFound("gio")
+		// file for %f. gtk-launch does the same with GLib's code, without gio or before 2.68.
+		run, m := firstFound([]string{"gio", "launch", p}, []string{"gtk-launch", id})
+		if dirs := dataDirs(); run[0] == "gtk-launch" && len(dirs) > 0 {
+			// gtk-launch finds the entry by ID, and GLib keeps the relative XDG entries that
+			// ouvrir drops (see xdgDirs): it gets the directories desktopFile searched.
+			env = []string{"XDG_DATA_HOME=" + dirs[0], "XDG_DATA_DIRS=" + strings.Join(dirs[1:], ":")}
+		}
+		return slices.Concat(run, abs(files)), env, m
 	case desktopKey(p, "X-Flatpak") != "":
 		// Over D-Bus, the sandbox gets paths it cannot open.
 		// shortcut: the default branch and command, not the Exec line's; read them if needed.
-		return flatpakRun(desktopKey(p, "X-Flatpak"), nil, files), notFound("flatpak")
+		return flatpakRun(desktopKey(p, "X-Flatpak"), nil, files), nil, notFound("flatpak")
 	default:
 		// gio launch exits before an application D-Bus starts answers, and the bus then
 		// drops the files: gapplication waits for the answer.
-		return slices.Concat([]string{"gapplication", "launch", id}, abs(files)), notFound("gapplication")
+		return slices.Concat([]string{"gapplication", "launch", id}, abs(files)), nil, notFound("gapplication")
 	}
 }
+
+// firstFound returns the first of commands that can run, or the first one and why none
+// can: "a, gio launch: not found".
+func firstFound(commands ...[]string) (cmd []string, missing string) {
+	names := make([]string, len(commands))
+	for i, c := range commands {
+		if found(c) {
+			return c, ""
+		}
+		names[i] = c[0]
+		if c[0] == "gio" {
+			names[i] += " " + c[1]
+		}
+	}
+	return commands[0], strings.Join(names, ", ") + ": not found"
+}
+
+// found reports whether the command c can run: its program is on PATH, and for gio, knows
+// the subcommand c[1]. gio launch came with GLib 2.68.
+func found(c []string) bool {
+	p, err := exec.LookPath(c[0])
+	if err != nil || c[0] != "gio" {
+		return err == nil
+	}
+	gioMu.Lock()
+	defer gioMu.Unlock()
+	key := p + " " + c[1]
+	known, ok := gioKnows[key]
+	if !ok {
+		known = exec.Command(p, "help", c[1]).Run() == nil
+		gioKnows[key] = known
+	}
+	return known
+}
+
+var (
+	gioMu    sync.Mutex
+	gioKnows = map[string]bool{} // "path subcommand" → whether that gio knows it
+)
 
 // flatpakRun returns the run of the flatpak app id. The files between @@ go through the
 // document portal: the sandbox can open them.
@@ -138,7 +185,7 @@ func (a App) missing() string {
 		if desktopFile(a.value) == "" {
 			return "no desktop entry"
 		}
-		_, m := desktopRun(a.value, nil)
+		_, _, m := desktopRun(a.value, nil)
 		return m
 	}
 	return "unknown kind " + a.kind
