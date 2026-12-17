@@ -1,7 +1,7 @@
 BINARY_NAME := ouvrir
 GO := go
 
-.PHONY: all build install test lint fmt fonts logo clean help
+.PHONY: all build install test lint fmt hooks fonts logo clean help
 
 all: lint test build
 
@@ -25,6 +25,10 @@ lint:
 fmt:
 	gofmt -s -w .
 	$(GO) vet ./...
+
+## hooks: Check format and lint before each commit (.githooks/pre-commit)
+hooks:
+	git config core.hooksPath .githooks
 
 ## fonts: Download the logo fonts into internal/tools/genlogo/fonts/
 fonts:

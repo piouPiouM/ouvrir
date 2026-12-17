@@ -1,0 +1,16 @@
+#!/bin/sh
+# Checks formatting (gofmt, goimports) and lint with golangci-lint before a commit that
+# changes Go code. Enable it with `make hooks`; skip it once with `git commit --no-verify`.
+# shortcut: checks the working tree, not only what is staged; stash the rest if they differ.
+set -eu
+
+git diff --cached --quiet -- '*.go' go.mod go.sum .golangci.yml && exit 0
+
+if ! command -v golangci-lint >/dev/null 2>&1; then
+	echo "pre-commit: golangci-lint not found, see https://golangci-lint.run/welcome/install/" >&2
+	exit 1
+fi
+golangci-lint run ./... || {
+	echo "pre-commit: fix the issues above (golangci-lint fmt formats the code), or commit with --no-verify" >&2
+	exit 1
+}
