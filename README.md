@@ -18,7 +18,8 @@ opens with its path,
 `ouvrir ./check`, or after `--`: `ouvrir -- check`.
 
 Files with the same application open together. Terminal applications run in this
-terminal; GUI applications are detached from it.
+terminal, or in a new one when `ouvrir` runs outside a terminal (a keybinding, a file
+manager); GUI applications are detached from it.
 
 ## Install
 
@@ -33,9 +34,14 @@ not offered. `ouvrir check` marks it ✗ (`-v` says why), and fails without a MI
 | `desktop` kind | `gio launch` (GLib 2.68), `gtk-launch` (GTK 3); a `DBusActivatable` entry: `gapplication` (GLib), or `flatpak` for a flatpak |
 | `flatpak` kind | `flatpak` |
 | `xdg-open`, the last resort | `xdg-open` (xdg-utils), `gio open`, `kde-open`, `kde-open5` |
+| a terminal application, outside a terminal | `xdg-terminal-exec`, `$TERMINAL -e`, `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `mate-terminal`, `xterm` |
 
 `kioclient exec` and `exo-open` are not used: they run the executable or the `.desktop`
-launcher they are asked to open.
+launcher they are asked to open. `$TERMINAL` and `x-terminal-emulator` are used only when
+they are, through their symlinks, a terminal whose `-e` keeps the arguments as they are:
+`alacritty`, `foot`, `ghostty`, `kitty`, `konsole`, `st`, `urxvt`, `xterm`, or the Debian
+wrappers of GNOME, MATE and Xfce. Others, such as terminator, may join the arguments into a
+shell command line, where a file name would run as code.
 
 With [mise](https://mise.jdx.dev), from the prebuilt binaries of the
 [releases](https://github.com/pioupioum/ouvrir/releases):
@@ -152,9 +158,9 @@ Each application under `apps` has one kind:
 
 | Kind | Runs | Files |
 |---|---|---|
-| `cmd` (or a string) | in this terminal | appended |
+| `cmd` (or a string) | in this terminal, or a new one | appended; absolute in a new terminal |
 | `gui` | detached | appended, absolute |
-| `shell` | `sh -c` in this terminal | `%F` all, `%f` one per run; appended without them |
+| `shell` | `sh -c` in this terminal, or a new one | `%F` all, `%f` one per run; appended without them |
 | `flatpak` | detached: `flatpak run --file-forwarding ID @@ … @@` | through the document portal |
 | `appimage` | detached, `~` expanded | appended, absolute |
 | `desktop` | `gio launch` or `gtk-launch`, as a file manager does. A `DBusActivatable` entry: `flatpak run` as the `flatpak` kind for a flatpak, `gapplication launch` otherwise | as its `Exec` line says; as the `flatpak` kind; over D-Bus |

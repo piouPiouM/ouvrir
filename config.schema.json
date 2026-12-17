@@ -60,7 +60,7 @@
       ],
       "properties": {
         "cmd": {
-          "description": "Terminal command, run in this terminal, the files appended. Split on spaces: use shell for quotes or pipes.",
+          "description": "Terminal command, run in this terminal, or a new one outside a terminal, the files appended. Split on spaces: use shell for quotes or pipes.",
           "type": "string",
           "minLength": 1,
           "examples": ["nvim", "jless --yaml"]
@@ -72,7 +72,7 @@
           "examples": ["loupe", "gnome-text-editor"]
         },
         "shell": {
-          "description": "Command run by sh in this terminal. %F is all the files, %f one file, in one run per file. Without them, the files are appended.",
+          "description": "Command run by sh in this terminal, or a new one outside a terminal. %F is all the files, %f one file, in one run per file. Without them, the files are appended.",
           "type": "string",
           "minLength": 1,
           "examples": ["unzip -l %f | less", "tar -xvf %f"]

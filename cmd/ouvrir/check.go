@@ -19,7 +19,10 @@ An application is installed when its program is on PATH (cmd, gui, shell), its
 flatpak ID is installed (flatpak), its AppImage is executable (appimage), or its
 desktop entry exists and a program that launches it is on PATH: gio launch or
 gtk-launch, or for a DBusActivatable entry gapplication, or flatpak for a
-flatpak one (desktop). xdg-open falls back to gio open, kde-open or kde-open5.
+flatpak one (desktop). Outside a terminal, a terminal application (cmd, shell)
+also needs a terminal to open: xdg-terminal-exec, $TERMINAL, x-terminal-emulator,
+gnome-terminal, konsole, xfce4-terminal, mate-terminal or xterm. xdg-open falls
+back to gio open, kde-open or kde-open5.
 
 The configuration is checked as it loads: an unknown key, an application without
 exactly one kind, or a rule without match or with, or naming an unknown

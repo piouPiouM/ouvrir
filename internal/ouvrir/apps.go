@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // launch is one run of an application.
@@ -46,13 +48,20 @@ func (a App) launch(name string, files []string) launch {
 	for _, k := range slices.Sorted(maps.Keys(a.Env)) {
 		l.env = append(l.env, k+"="+a.Env[k])
 	}
+	// Outside a terminal, from a keybinding or a file manager, a terminal application gets a
+	// terminal of its own, which may not share the working directory.
+	window := !l.detach && !inTerminal()
+	local := notOptions(files)
+	if window {
+		local = notOptions(abs(files)) // abs keeps a file relative when the working directory is gone
+	}
 	switch a.kind {
 	case "cmd":
-		l.argv = slices.Concat(words(a.value), a.Args, notOptions(files))
+		l.argv = slices.Concat(words(a.value), a.Args, local)
 	case "gui":
 		l.argv = slices.Concat(words(a.value), a.Args, abs(files))
 	case "shell":
-		l.argv = slices.Concat([]string{"sh", "-c", shellScript(a.value), name}, notOptions(files))
+		l.argv = slices.Concat([]string{"sh", "-c", shellScript(a.value), name}, local)
 	case "flatpak":
 		l.argv = flatpakRun(a.value, a.Args, files)
 	case "appimage":
@@ -61,6 +70,10 @@ func (a App) launch(name string, files []string) launch {
 		var env []string
 		l.argv, env, _ = desktopRun(a.value, files)
 		l.env = append(l.env, env...)
+	}
+	if window {
+		term, _ := firstFound(terminals()...)
+		l.argv, l.detach = slices.Concat(term, l.argv), true
 	}
 	return l
 }
@@ -90,6 +103,60 @@ func desktopRun(id string, files []string) (argv, env []string, missing string) 
 		// drops the files: gapplication waits for the answer.
 		return slices.Concat([]string{"gapplication", "launch", id}, abs(files)), nil, notFound("gapplication")
 	}
+}
+
+// terminals returns the commands that run a command in a new terminal: the user's default,
+// $TERMINAL as window managers set it, Debian's, then those of GNOME, KDE, Xfce and MATE,
+// and xterm, with the option GLib gives them. Each takes the command and its arguments as
+// they are; $TERMINAL and x-terminal-emulator, which can be any terminal, only when known to.
+func terminals() [][]string {
+	ts := [][]string{{"xdg-terminal-exec"}}
+	if t := os.Getenv("TERMINAL"); t != "" && !mayJoinArgs(t) {
+		ts = append(ts, []string{t, "-e"})
+	}
+	if !mayJoinArgs("x-terminal-emulator") {
+		ts = append(ts, []string{"x-terminal-emulator", "-e"})
+	}
+	return append(ts, []string{"gnome-terminal", "--"},
+		[]string{"konsole", "-e"}, []string{"xfce4-terminal", "-x"}, []string{"mate-terminal", "-x"}, []string{"xterm", "-e"})
+}
+
+// argvTerminals take the command and its arguments after -e as they are, as xterm does and
+// Debian policy asks of x-terminal-emulator; the Debian wrappers of GNOME, MATE and Xfce
+// turn -e into their own option. terminator, tilix or lxterminal may join them into one
+// shell command line, where a file name such as $(cmd).md would run cmd.
+// shortcut: add a terminal once its -e is known to keep the arguments.
+var argvTerminals = []string{
+	"alacritty", "foot", "ghostty", "gnome-terminal.wrapper", "kitty", "konsole", "lxterm",
+	"mate-terminal.wrapper", "st", "urxvt", "uxterm", "xfce4-terminal.wrapper", "xterm",
+}
+
+// mayJoinArgs reports whether the terminal program is installed and, through its symlinks
+// as x-terminal-emulator's alternative, is not one of argvTerminals. A missing one is kept,
+// for check to name it.
+func mayJoinArgs(program string) bool {
+	p, err := exec.LookPath(program)
+	if err != nil {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
+	return !slices.Contains(argvTerminals, filepath.Base(p))
+}
+
+// inTerminal reports whether ouvrir runs in a terminal, where terminal applications run
+// too. A variable: tests and the --terminal flag pin it.
+var inTerminal = sync.OnceValue(func() bool {
+	return inForeground(os.Stdin.Fd()) || inForeground(os.Stdout.Fd())
+})
+
+// inForeground reports whether fd is ouvrir's controlling terminal and ouvrir runs in its
+// foreground. A compositor started from a VT login hands that tty to what a keybinding
+// runs, in another session: there, a terminal application would draw on a hidden VT.
+func inForeground(fd uintptr) bool {
+	pgrp, err := unix.IoctlGetInt(int(fd), unix.TIOCGPGRP) // ENOTTY when not ours
+	return err == nil && pgrp == unix.Getpgrp()
 }
 
 // firstFound returns the first of commands that can run, or the first one and why none
@@ -157,13 +224,17 @@ func (a App) installed() bool {
 	return a.missing() == ""
 }
 
-// missing returns why a cannot run, or "" when it can: its program is not found; for
-// flatpak, its app ID is not installed; for desktop, its desktop entry does not exist, or
-// the program that runs it.
+// missing returns why a cannot run, or "" when it can: its program is not found; outside a
+// terminal, for a terminal application, no terminal is; for flatpak, its app ID is not
+// installed; for desktop, its desktop entry does not exist, or the program that runs it.
 func (a App) missing() string {
 	switch a.kind {
 	case "cmd", "gui", "shell":
-		return notFound(words(a.value)[0])
+		if m := notFound(words(a.value)[0]); m != "" || a.kind == "gui" || inTerminal() {
+			return m
+		}
+		_, m := firstFound(terminals()...)
+		return m
 	case "flatpak":
 		if m := notFound("flatpak"); m != "" {
 			return m

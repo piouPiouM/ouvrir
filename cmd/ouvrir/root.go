@@ -25,7 +25,8 @@ with the first installed application. xdg-open always comes last: without a
 configuration, every file opens with it.
 
 Files with the same application open together. Terminal applications (cmd,
-shell) run in this terminal, and ouvrir waits for them. GUI applications (gui,
+shell) run in this terminal, and ouvrir waits for them; outside a terminal, they
+open in a new one. GUI applications (gui,
 flatpak, appimage, desktop) are detached: the prompt comes back at once, and
 their output is dropped. A missing file only gets a warning, so an editor can
 create it.
