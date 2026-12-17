@@ -5,7 +5,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Waits 7 days after a release before proposing it; security updates skip the cooldown.
+    cooldown:
+      default-days: 7
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
