@@ -6,6 +6,9 @@ import (
 	"regexp"
 	"runtime/debug"
 	"slices"
+	"strings"
+
+	"charm.land/lipgloss/v2"
 
 	repo "github.com/pioupioum/ouvrir"
 )
@@ -44,8 +47,9 @@ func Schema(o Options) error {
 }
 
 // Check prints the configuration path, then every application, whether it is
-// installed, and what it runs.
-func Check(o Options) error {
+// installed, and what it runs. Verbose adds why it cannot run, and a second group: the
+// tools that find MIME types and start a terminal. It fails without a MIME tool.
+func Check(o Options, verbose bool) error {
 	path, err := ConfigPath()
 	if err != nil {
 		return err
@@ -54,23 +58,79 @@ func Check(o Options) error {
 	if err != nil {
 		return err
 	}
-	names := slices.Sorted(maps.Keys(c.Apps))
-	width := 0
-	for _, n := range names {
-		width = max(width, len(n))
+	apps := make([]row, 0, len(c.Apps))
+	here := inTerminal()
+	for _, n := range slices.Sorted(maps.Keys(c.Apps)) {
+		a := c.Apps[n]
+		apps = append(apps, row{name: n, kind: a.kind, value: a.value, missing: a.missing(here)})
 	}
-	if _, err := fmt.Fprintln(o.Out, path); err != nil {
+	type group struct {
+		title string
+		rows  []row
+	}
+	groups := []group{{"", apps}}
+	if verbose {
+		var tools []row
+		for _, t := range []struct {
+			name  string
+			tools [][]string
+		}{{"MIME types", mimeTools}, {"new terminal", terminals()}} {
+			cmd, m := firstFound(t.tools...)
+			tools = append(tools, row{name: t.name, value: strings.Join(cmd, " "), missing: m})
+		}
+		groups = []group{{"Applications", apps}, {"Tools", tools}}
+	}
+	var b strings.Builder
+	b.WriteString(styleFaint.Render(path) + "\n")
+	for _, g := range groups {
+		if g.title != "" {
+			b.WriteString("\n" + styleTitle.Render(g.title) + "\n")
+		}
+		writeRows(&b, g.rows, verbose)
+	}
+	// lipgloss drops the colors when the output is not a terminal, or NO_COLOR is set.
+	if _, err := lipgloss.Fprint(o.Out, b.String()); err != nil {
 		return err
 	}
-	for _, n := range names {
-		mark := "✓"
-		if !c.installed(n) {
-			mark = "✗"
-		}
-		a := c.Apps[n]
-		if _, err := fmt.Fprintf(o.Out, "%s %-*s  %s · %s\n", mark, width, n, a.kind, a.value); err != nil {
-			return err
-		}
+	if _, m := firstFound(mimeTools...); m != "" {
+		return fmt.Errorf("%s: install glib, xdg-utils or file, without one files match by name only, not by MIME type", m)
 	}
 	return nil
+}
+
+type row struct{ name, kind, value, missing string }
+
+// The 16 ANSI colors, which follow the terminal theme, light or dark.
+var (
+	styleFaint = lipgloss.NewStyle().Faint(true)
+	styleName  = lipgloss.NewStyle().Bold(true)
+	styleTitle = styleName.Foreground(lipgloss.Magenta)
+	styleOK    = styleName.Foreground(lipgloss.Green)
+	styleKO    = styleName.Foreground(lipgloss.Red)
+	styleKind  = lipgloss.NewStyle().Foreground(lipgloss.Cyan)
+	styleWhy   = lipgloss.NewStyle().Foreground(lipgloss.Yellow)
+)
+
+// writeRows writes one group of rows, aligned on its own widths: a missing row is faint,
+// and verbose says why it is missing.
+func writeRows(b *strings.Builder, rows []row, verbose bool) {
+	width, kindWidth := 0, 0
+	for _, r := range rows {
+		width, kindWidth = max(width, len(r.name)), max(kindWidth, len(r.kind))
+	}
+	for _, r := range rows {
+		mark, name, kind, value := styleOK.Render("✓"), styleName, styleKind, lipgloss.NewStyle()
+		if r.missing != "" {
+			mark, name, kind, value = styleKO.Render("✗"), styleFaint, styleFaint, styleFaint
+		}
+		b.WriteString(mark + " " + name.Render(fmt.Sprintf("%-*s", width, r.name)))
+		if kindWidth > 0 { // tools have no kind
+			b.WriteString("  " + kind.Render(fmt.Sprintf("%-*s", kindWidth, r.kind)))
+		}
+		b.WriteString(styleFaint.Render(" ·") + " " + value.Render(r.value))
+		if r.missing != "" && verbose {
+			b.WriteString("  " + styleWhy.Render("("+r.missing+")"))
+		}
+		b.WriteString("\n")
+	}
 }

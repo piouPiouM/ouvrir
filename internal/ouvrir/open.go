@@ -16,9 +16,31 @@ import (
 
 // Options are what every command shares.
 type Options struct {
-	DryRun bool      // print the commands or the configuration, change nothing
-	Out    io.Writer // data
-	Err    io.Writer // warnings and errors the command reports itself
+	DryRun   bool         // print the commands or the configuration, change nothing
+	Out      io.Writer    // data
+	Err      io.Writer    // warnings and errors the command reports itself
+	Terminal TerminalMode // where terminal applications run
+}
+
+// TerminalMode is where terminal applications run.
+type TerminalMode string
+
+// The terminal modes: TerminalAuto, the zero value, decides from how ouvrir runs.
+const (
+	TerminalAuto TerminalMode = ""     // here when ouvrir runs in the foreground of a terminal
+	TerminalHere TerminalMode = "here" // in this terminal
+	TerminalNew  TerminalMode = "new"  // in a new terminal
+)
+
+// here reports whether terminal applications run in this terminal.
+func (m TerminalMode) here() bool {
+	switch m {
+	case TerminalHere:
+		return true
+	case TerminalNew:
+		return false
+	}
+	return inTerminal()
 }
 
 // ExitError is a failure with its exit status. Err is nil when the failure is already
@@ -47,6 +69,7 @@ func Open(files []string, pick bool, o Options) error {
 	if err != nil {
 		return err
 	}
+	c.here = o.Terminal.here()
 	groups, err := c.group(files, pick, mimeType, o.Err)
 	if err != nil {
 		return err
@@ -61,7 +84,7 @@ func Open(files []string, pick bool, o Options) error {
 				return err
 			}
 		}
-		for _, l := range c.Apps[name].launches(name, g.files) {
+		for _, l := range c.Apps[name].launches(name, g.files, c.here) {
 			if o.DryRun {
 				if _, err := fmt.Fprintln(o.Out, l); err != nil {
 					return err

@@ -1,15 +1,19 @@
 package ouvrir
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func mustParse(t *testing.T, yaml string) *Config {
@@ -19,6 +23,62 @@ func mustParse(t *testing.T, yaml string) *Config {
 		t.Fatal(err)
 	}
 	return c
+}
+
+// fakePath sets PATH to a new directory holding only tools: name → sh script body, which
+// exits 0 when empty. It returns the directory.
+func fakePath(t *testing.T, tools map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range tools {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil { //nolint:gosec // a tool must be executable
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	return dir
+}
+
+// pinTerminal makes ouvrir run in a terminal, or outside one, whatever runs the tests.
+func pinTerminal(t *testing.T, in bool) {
+	t.Helper()
+	saved := inTerminal
+	inTerminal = func() bool { return in }
+	t.Cleanup(func() { inTerminal = saved })
+}
+
+// A pipe, and a tty that is not ouvrir's controlling terminal, such as the VT a compositor
+// hands to what a keybinding runs, are no terminal to run in.
+func TestInForeground(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }() // read-only use: nothing to lose
+	defer func() { _ = w.Close() }() // read-only use: nothing to lose
+	if inForeground(r.Fd()) {
+		t.Error("a pipe is in the foreground")
+	}
+	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer func() { _ = ptmx.Close() }() // read-only use: nothing to lose
+	if err := unix.IoctlSetPointerInt(int(ptmx.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	n, err := unix.IoctlGetInt(int(ptmx.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pts, err := os.OpenFile("/dev/pts/"+strconv.Itoa(n), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pts.Close() }() // read-only use: nothing to lose
+	if inForeground(pts.Fd()) {
+		t.Error("a tty of another session is in the foreground")
+	}
 }
 
 func TestRank(t *testing.T) {
@@ -98,6 +158,7 @@ func TestLaunches(t *testing.T) {
 	t.Chdir(dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("XDG_DATA_HOME", dir)
+	fakePath(t, map[string]string{"gio": "", "xdg-open": ""})
 	if err := os.MkdirAll(filepath.Join(dir, "applications"), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +201,7 @@ apps:
 	for _, tt := range tests {
 		t.Run(tt.app, func(t *testing.T) {
 			var got []string
-			for _, l := range c.Apps[tt.app].launches(tt.app, files) {
+			for _, l := range c.Apps[tt.app].launches(tt.app, files, true) {
 				got = append(got, l.String())
 			}
 			if s := strings.Join(got, "\n"); s != tt.want {
@@ -150,11 +211,193 @@ apps:
 	}
 	// File names that look like options reach terminal apps as paths.
 	// And escape sequences in them do not reach the terminal.
-	if got := c.Apps["nvim"].launch("nvim", []string{"+!sh", "-x", "a-b", "it's\x1b[2J"}).String(); got != `nvim: nvim './+!sh' ./-x a-b $'it\047s\x1b[2J'` {
+	if got := c.Apps["nvim"].launch("nvim", []string{"+!sh", "-x", "a-b", "it's\x1b[2J"}, true).String(); got != `nvim: nvim './+!sh' ./-x a-b $'it\047s\x1b[2J'` {
 		t.Errorf("launch() = %s", got)
 	}
 	if got := listFiles([]string{"a.md", "b\x1b]0;x\a.md", "c.md"}, 2); got != "a.md\n\"b\\x1b]0;x\\a.md\"\n… 1 more" {
 		t.Errorf("listFiles() = %q", got)
+	}
+
+	// A gio without launch, before GLib 2.68: gtk-launch, which finds the entry by ID in
+	// the directories ouvrir searched, not in a relative one.
+	fakePath(t, map[string]string{"gio": `[ "$2" != launch ]`, "gtk-launch": ""})
+	t.Setenv("XDG_DATA_DIRS", "rel:/usr/share")
+	want := "app: XDG_DATA_HOME=" + dir + " XDG_DATA_DIRS=/usr/share gtk-launch org.example.App '" + dir + "/a b.md' " + dir + "/c.md &"
+	if got := c.Apps["app"].launch("app", files, true).String(); got != want {
+		t.Errorf("launch() =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestOutsideTerminal checks that, started outside a terminal, a terminal application
+// runs in a new terminal with absolute paths, and is not offered without one.
+func TestOutsideTerminal(t *testing.T) {
+	dir := fakePath(t, map[string]string{"nvim": "", "unzip": "", "konsole": ""})
+	t.Chdir(dir)
+	t.Setenv("TERMINAL", "")
+	c := mustParse(t, `
+apps:
+  nvim: nvim
+  list: { shell: unzip -l %f | less }
+`)
+	for app, want := range map[string]string{
+		"nvim": "nvim: konsole -e nvim '" + dir + "/a b.md' &",
+		"list": "list: konsole -e sh -c 'unzip -l \"$1\" | less' list '" + dir + "/a b.md' &",
+	} {
+		if got := c.Apps[app].launch(app, []string{"a b.md"}, false).String(); got != want {
+			t.Errorf("launch() =\n%s\nwant\n%s", got, want)
+		}
+		if m := c.Apps[app].missing(false); m != "" {
+			t.Errorf("%s: missing() = %q, want installed", app, m)
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "konsole")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TERMINAL", "foot")
+	want := "xdg-terminal-exec, foot, x-terminal-emulator, gnome-terminal, konsole, xfce4-terminal, mate-terminal, xterm: not found"
+	if m := c.Apps["nvim"].missing(false); m != want {
+		t.Errorf("missing() = %q, want %q", m, want)
+	}
+
+	// terminator may run its arguments as one shell command line: never used, as $TERMINAL
+	// or as x-terminal-emulator. A known wrapper behind x-terminal-emulator is.
+	for _, name := range []string{"terminator", "gnome-terminal.wrapper"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // a terminal must be executable
+			t.Fatal(err)
+		}
+	}
+	xte := filepath.Join(dir, "x-terminal-emulator")
+	if err := os.Symlink("terminator", xte); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TERMINAL", "terminator")
+	want = "xdg-terminal-exec, gnome-terminal, konsole, xfce4-terminal, mate-terminal, xterm: not found"
+	if m := c.Apps["nvim"].missing(false); m != want {
+		t.Errorf("x-terminal-emulator → terminator: missing() = %q, want %q", m, want)
+	}
+	if err := os.Remove(xte); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("gnome-terminal.wrapper", xte); err != nil {
+		t.Fatal(err)
+	}
+	want = "nvim: x-terminal-emulator -e nvim '" + dir + "/a b.md' &"
+	if got := c.Apps["nvim"].launch("nvim", []string{"a b.md"}, false).String(); got != want {
+		t.Errorf("x-terminal-emulator → gnome-terminal.wrapper: launch() =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestFallbacks checks the tools used when the first choice is missing: for MIME types,
+// gio, then xdg-mime, then file; to open a file, xdg-open, then gio open, then kde-open.
+// gio gets an absolute path: it reads a:b.md as a URI. Its type is read after the file
+// name, which may hold "standard::content-type:" too.
+func TestFallbacks(t *testing.T) {
+	gio := `echo "local path: $4 standard::content-type: x"; echo attributes:; case "$4" in /*) echo "  standard::content-type: text/markdown";; esac`
+	for _, tt := range []struct {
+		name         string
+		tools        map[string]string
+		mime, opener string
+	}{
+		{
+			name:   "gio and xdg-open",
+			tools:  map[string]string{"gio": gio, "xdg-mime": "echo text/x-xdg", "file": "echo text/plain", "xdg-open": ""},
+			mime:   "text/markdown",
+			opener: "xdg-open",
+		},
+		{
+			name:   "xdg-mime and kde-open",
+			tools:  map[string]string{"xdg-mime": "echo text/x-xdg", "file": "echo text/plain", "kde-open": ""},
+			mime:   "text/x-xdg",
+			opener: "kde-open",
+		},
+		{
+			name:   "file and gio open",
+			tools:  map[string]string{"file": "echo text/plain", "gio": `[ "$2" != info ]`},
+			mime:   "text/plain",
+			opener: "gio open",
+		},
+		{name: "no tool", tools: map[string]string{}, mime: "", opener: "xdg-open"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fakePath(t, tt.tools)
+			if got := mimeType("a:b.md"); got != tt.mime {
+				t.Errorf("mimeType() = %q, want %q", got, tt.mime)
+			}
+			if got := mustParse(t, "").Apps["xdg-open"].value; got != tt.opener {
+				t.Errorf("opener = %q, want %q", got, tt.opener)
+			}
+		})
+	}
+}
+
+// TestMissing checks that a missing program makes an application not installed, with the
+// reason check prints, instead of a failed run; and that check fails without a MIME tool.
+func TestMissing(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir) // empty: no program is found
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_DATA_HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("TERMINAL", "")
+	pinTerminal(t, true)
+	entries := map[string]string{
+		"plain": "[Desktop Entry]\n",
+		"bus":   "[Desktop Entry]\nDBusActivatable=true\n",
+		"box":   "[Desktop Entry]\nDBusActivatable=true\nX-Flatpak=org.example.Box\n",
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "applications"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for id, s := range entries {
+		if err := os.WriteFile(filepath.Join(dir, "applications", id+".desktop"), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plain.appimage"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := mustParse(t, `
+apps:
+  nvim: nvim
+  gw: { flatpak: org.kde.ghostwriter }
+  gone: { appimage: ~/gone.appimage }
+  plain-appimage: { appimage: ~/plain.appimage }
+  plain: { desktop: plain }
+  bus: { desktop: bus }
+  box: { desktop: box }
+  none: { desktop: none }
+`)
+	for name, want := range map[string]string{
+		"nvim":           "nvim: not found",
+		"gw":             "flatpak: not found",
+		"gone":           "no such file",
+		"plain-appimage": "not executable",
+		"plain":          "gio launch, gtk-launch: not found",
+		"bus":            "gapplication: not found",
+		"box":            "flatpak: not found",
+		"none":           "no desktop entry",
+	} {
+		if got := c.Apps[name].missing(true); got != want {
+			t.Errorf("%s: missing() = %q, want %q", name, got, want)
+		}
+	}
+	for verbose, want := range map[bool]string{
+		false: "✗ xdg-open  gui · xdg-open\n",
+		true: "✗ xdg-open  gui · xdg-open  (xdg-open: not found)\n\nTools\n" +
+			"✗ MIME types   · gio info -a standard::content-type  (gio info, xdg-mime, file: not found)\n" +
+			"✗ new terminal · xdg-terminal-exec  (xdg-terminal-exec, x-terminal-emulator, gnome-terminal, konsole, xfce4-terminal, mate-terminal, xterm: not found)\n",
+	} {
+		var out bytes.Buffer
+		err := Check(Options{Out: &out, Err: io.Discard}, verbose)
+		if err == nil || !strings.Contains(err.Error(), "gio info, xdg-mime, file: not found") {
+			t.Errorf("Check(%v) error = %v, want gio info, xdg-mime, file: not found", verbose, err)
+		}
+		if !strings.HasSuffix(out.String(), want) {
+			t.Errorf("Check(%v) printed %q, want it to end with %q", verbose, out.String(), want)
+		}
+		if strings.Contains(out.String(), "\n\nApplications\n") != verbose {
+			t.Errorf("Check(%v) printed %q, want the Applications title only when verbose", verbose, out.String())
+		}
 	}
 }
 
@@ -190,7 +433,7 @@ func TestNoWorkingDirectoryLookup(t *testing.T) {
 			if p := desktopFile("evil"); p != "" {
 				t.Errorf("desktopFile() = %q, want none", p)
 			}
-			if (App{AppImage: "~/bin/tool", kind: "appimage", value: "~/bin/tool"}).installed() {
+			if (App{AppImage: "~/bin/tool", kind: "appimage", value: "~/bin/tool"}).installed(true) {
 				t.Error("a ~/ program resolved in the working directory")
 			}
 		})
@@ -260,6 +503,7 @@ func TestMapParallel(t *testing.T) {
 // TestInterrupt checks that an application killed by ctrl+c stops the other runs, and
 // that ouvrir exits as a shell would.
 func TestInterrupt(t *testing.T) {
+	pinTerminal(t, true)
 	dir := t.TempDir()
 	t.Chdir(dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
