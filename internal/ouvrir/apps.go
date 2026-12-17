@@ -23,14 +23,15 @@ type launch struct {
 	detach bool // GUI: own session, no stdio, not waited for
 }
 
-// launches returns the runs that open files with app a: one, or one per file.
-func (a App) launches(name string, files []string) []launch {
+// launches returns the runs that open files with app a: one, or one per file. here says
+// whether a terminal application runs in this terminal.
+func (a App) launches(name string, files []string, here bool) []launch {
 	if !a.each() {
-		return []launch{a.launch(name, files)}
+		return []launch{a.launch(name, files, here)}
 	}
 	ls := make([]launch, len(files))
 	for i, f := range files {
-		ls[i] = a.launch(name, []string{f})
+		ls[i] = a.launch(name, []string{f}, here)
 	}
 	return ls
 }
@@ -43,14 +44,14 @@ func (a App) each() bool {
 	return a.Each && a.kind != "desktop"
 }
 
-func (a App) launch(name string, files []string) launch {
+func (a App) launch(name string, files []string, here bool) launch {
 	l := launch{name: name, detach: a.kind != "cmd" && a.kind != "shell"}
 	for _, k := range slices.Sorted(maps.Keys(a.Env)) {
 		l.env = append(l.env, k+"="+a.Env[k])
 	}
 	// Outside a terminal, from a keybinding or a file manager, a terminal application gets a
 	// terminal of its own, which may not share the working directory.
-	window := !l.detach && !inTerminal()
+	window := !l.detach && !here
 	local := notOptions(files)
 	if window {
 		local = notOptions(abs(files)) // abs keeps a file relative when the working directory is gone
@@ -146,7 +147,7 @@ func mayJoinArgs(program string) bool {
 }
 
 // inTerminal reports whether ouvrir runs in a terminal, where terminal applications run
-// too. A variable: tests and the --terminal flag pin it.
+// too. A variable: tests pin it.
 var inTerminal = sync.OnceValue(func() bool {
 	return inForeground(os.Stdin.Fd()) || inForeground(os.Stdout.Fd())
 })
@@ -219,18 +220,19 @@ func shellScript(s string) string {
 	return strings.NewReplacer(r...).Replace(s)
 }
 
-// installed reports whether a can run.
-func (a App) installed() bool {
-	return a.missing() == ""
+// installed reports whether a can run; here as for missing.
+func (a App) installed(here bool) bool {
+	return a.missing(here) == ""
 }
 
-// missing returns why a cannot run, or "" when it can: its program is not found; outside a
-// terminal, for a terminal application, no terminal is; for flatpak, its app ID is not
-// installed; for desktop, its desktop entry does not exist, or the program that runs it.
-func (a App) missing() string {
+// missing returns why a cannot run, or "" when it can: its program is not found; for a
+// terminal application that does not run here, in this terminal, no terminal is; for
+// flatpak, its app ID is not installed; for desktop, its desktop entry does not exist, or
+// the program that runs it.
+func (a App) missing(here bool) string {
 	switch a.kind {
 	case "cmd", "gui", "shell":
-		if m := notFound(words(a.value)[0]); m != "" || a.kind == "gui" || inTerminal() {
+		if m := notFound(words(a.value)[0]); m != "" || a.kind == "gui" || here {
 			return m
 		}
 		_, m := firstFound(terminals()...)

@@ -12,6 +12,7 @@ import (
 
 func newRootCmd() *cobra.Command {
 	var dryRun bool
+	var terminal terminalFlag
 	root := &cobra.Command{
 		Use:   "ouvrir FILE...",
 		Short: "Open files with the default application of their type",
@@ -59,10 +60,11 @@ Exit status:
 			if err := mistypedCommand(cmd, args); err != nil {
 				return err
 			}
-			return ouvrir.Open(args, false, options(cmd, dryRun))
+			return ouvrir.Open(args, false, terminal.options(cmd, dryRun))
 		},
 	}
 	root.Flags().BoolVarP(&dryRun, "dry-run", "n", false, "print each command, as a shell line, instead of running it")
+	root.Flags().Var(&terminal, "terminal", terminalUsage)
 	root.Flags().SetInterspersed(false) // after the first file, a file named -n is a file
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 	root.AddCommand(newPickCmd(), newCheckCmd(), newInitCmd(), newSchemaCmd())
@@ -98,6 +100,40 @@ func configPathOrError() string {
 		return err.Error()
 	}
 	return path
+}
+
+const terminalUsage = "where terminal applications run: here, new (a new terminal), " +
+	"or auto: here when ouvrir runs in the foreground of a terminal"
+
+// terminalFlag is --terminal: auto, here or new.
+type terminalFlag ouvrir.TerminalMode
+
+func (f *terminalFlag) String() string {
+	if ouvrir.TerminalMode(*f) == ouvrir.TerminalAuto {
+		return "auto"
+	}
+	return string(*f)
+}
+
+func (f *terminalFlag) Set(v string) error {
+	switch m := ouvrir.TerminalMode(v); m {
+	case "auto":
+		*f = terminalFlag(ouvrir.TerminalAuto)
+	case ouvrir.TerminalHere, ouvrir.TerminalNew:
+		*f = terminalFlag(m)
+	default:
+		return fmt.Errorf("%q is not auto, here or new", v)
+	}
+	return nil
+}
+
+func (f *terminalFlag) Type() string { return "where" }
+
+// options returns the options of a command that opens files.
+func (f *terminalFlag) options(cmd *cobra.Command, dryRun bool) ouvrir.Options {
+	o := options(cmd, dryRun)
+	o.Terminal = ouvrir.TerminalMode(*f)
+	return o
 }
 
 // completeFiles lets the shell complete file names.

@@ -159,7 +159,6 @@ func TestLaunches(t *testing.T) {
 	t.Setenv("HOME", dir)
 	t.Setenv("XDG_DATA_HOME", dir)
 	fakePath(t, map[string]string{"gio": "", "xdg-open": ""})
-	pinTerminal(t, true)
 	if err := os.MkdirAll(filepath.Join(dir, "applications"), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +201,7 @@ apps:
 	for _, tt := range tests {
 		t.Run(tt.app, func(t *testing.T) {
 			var got []string
-			for _, l := range c.Apps[tt.app].launches(tt.app, files) {
+			for _, l := range c.Apps[tt.app].launches(tt.app, files, true) {
 				got = append(got, l.String())
 			}
 			if s := strings.Join(got, "\n"); s != tt.want {
@@ -212,7 +211,7 @@ apps:
 	}
 	// File names that look like options reach terminal apps as paths.
 	// And escape sequences in them do not reach the terminal.
-	if got := c.Apps["nvim"].launch("nvim", []string{"+!sh", "-x", "a-b", "it's\x1b[2J"}).String(); got != `nvim: nvim './+!sh' ./-x a-b $'it\047s\x1b[2J'` {
+	if got := c.Apps["nvim"].launch("nvim", []string{"+!sh", "-x", "a-b", "it's\x1b[2J"}, true).String(); got != `nvim: nvim './+!sh' ./-x a-b $'it\047s\x1b[2J'` {
 		t.Errorf("launch() = %s", got)
 	}
 	if got := listFiles([]string{"a.md", "b\x1b]0;x\a.md", "c.md"}, 2); got != "a.md\n\"b\\x1b]0;x\\a.md\"\n… 1 more" {
@@ -224,7 +223,7 @@ apps:
 	fakePath(t, map[string]string{"gio": `[ "$2" != launch ]`, "gtk-launch": ""})
 	t.Setenv("XDG_DATA_DIRS", "rel:/usr/share")
 	want := "app: XDG_DATA_HOME=" + dir + " XDG_DATA_DIRS=/usr/share gtk-launch org.example.App '" + dir + "/a b.md' " + dir + "/c.md &"
-	if got := c.Apps["app"].launch("app", files).String(); got != want {
+	if got := c.Apps["app"].launch("app", files, true).String(); got != want {
 		t.Errorf("launch() =\n%s\nwant\n%s", got, want)
 	}
 }
@@ -234,7 +233,6 @@ apps:
 func TestOutsideTerminal(t *testing.T) {
 	dir := fakePath(t, map[string]string{"nvim": "", "unzip": "", "konsole": ""})
 	t.Chdir(dir)
-	pinTerminal(t, false)
 	t.Setenv("TERMINAL", "")
 	c := mustParse(t, `
 apps:
@@ -245,10 +243,10 @@ apps:
 		"nvim": "nvim: konsole -e nvim '" + dir + "/a b.md' &",
 		"list": "list: konsole -e sh -c 'unzip -l \"$1\" | less' list '" + dir + "/a b.md' &",
 	} {
-		if got := c.Apps[app].launch(app, []string{"a b.md"}).String(); got != want {
+		if got := c.Apps[app].launch(app, []string{"a b.md"}, false).String(); got != want {
 			t.Errorf("launch() =\n%s\nwant\n%s", got, want)
 		}
-		if m := c.Apps[app].missing(); m != "" {
+		if m := c.Apps[app].missing(false); m != "" {
 			t.Errorf("%s: missing() = %q, want installed", app, m)
 		}
 	}
@@ -257,7 +255,7 @@ apps:
 	}
 	t.Setenv("TERMINAL", "foot")
 	want := "xdg-terminal-exec, foot, x-terminal-emulator, gnome-terminal, konsole, xfce4-terminal, mate-terminal, xterm: not found"
-	if m := c.Apps["nvim"].missing(); m != want {
+	if m := c.Apps["nvim"].missing(false); m != want {
 		t.Errorf("missing() = %q, want %q", m, want)
 	}
 
@@ -274,7 +272,7 @@ apps:
 	}
 	t.Setenv("TERMINAL", "terminator")
 	want = "xdg-terminal-exec, gnome-terminal, konsole, xfce4-terminal, mate-terminal, xterm: not found"
-	if m := c.Apps["nvim"].missing(); m != want {
+	if m := c.Apps["nvim"].missing(false); m != want {
 		t.Errorf("x-terminal-emulator → terminator: missing() = %q, want %q", m, want)
 	}
 	if err := os.Remove(xte); err != nil {
@@ -284,7 +282,7 @@ apps:
 		t.Fatal(err)
 	}
 	want = "nvim: x-terminal-emulator -e nvim '" + dir + "/a b.md' &"
-	if got := c.Apps["nvim"].launch("nvim", []string{"a b.md"}).String(); got != want {
+	if got := c.Apps["nvim"].launch("nvim", []string{"a b.md"}, false).String(); got != want {
 		t.Errorf("x-terminal-emulator → gnome-terminal.wrapper: launch() =\n%s\nwant\n%s", got, want)
 	}
 }
@@ -379,7 +377,7 @@ apps:
 		"box":            "flatpak: not found",
 		"none":           "no desktop entry",
 	} {
-		if got := c.Apps[name].missing(); got != want {
+		if got := c.Apps[name].missing(true); got != want {
 			t.Errorf("%s: missing() = %q, want %q", name, got, want)
 		}
 	}
@@ -435,7 +433,7 @@ func TestNoWorkingDirectoryLookup(t *testing.T) {
 			if p := desktopFile("evil"); p != "" {
 				t.Errorf("desktopFile() = %q, want none", p)
 			}
-			if (App{AppImage: "~/bin/tool", kind: "appimage", value: "~/bin/tool"}).installed() {
+			if (App{AppImage: "~/bin/tool", kind: "appimage", value: "~/bin/tool"}).installed(true) {
 				t.Error("a ~/ program resolved in the working directory")
 			}
 		})

@@ -8,6 +8,7 @@ import (
 
 func newPickCmd() *cobra.Command {
 	var dryRun bool
+	var terminal terminalFlag
 	cmd := &cobra.Command{
 		Use:   "pick FILE...",
 		Short: "Pick the application in a list of the installed ones for the type",
@@ -27,10 +28,11 @@ Keys:
   ouvrir pick -n notes.md            print the chosen command, run nothing`,
 		Args: usage(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return ouvrir.Open(args, true, options(cmd, dryRun))
+			return ouvrir.Open(args, true, terminal.options(cmd, dryRun))
 		},
 	}
 	cmd.Flags().BoolVarP(&dryRun, "dry-run", "n", false, "print each command, as a shell line, instead of running it")
+	cmd.Flags().Var(&terminal, "terminal", terminalUsage)
 	cmd.Flags().SetInterspersed(false) // after the first file, a file named -n is a file
 	return cmd
 }

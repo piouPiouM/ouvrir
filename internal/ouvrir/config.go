@@ -20,6 +20,7 @@ type Config struct {
 	Rules []Rule         `yaml:"rules"`
 
 	cache map[string]bool // installed, by app name
+	here  bool            // terminal applications run in this terminal
 }
 
 // Rule associates file types with applications, the default first.
@@ -172,7 +173,7 @@ func (c *Config) installed(name string) bool {
 	ok, seen := c.cache[name]
 	if !seen {
 		a := c.Apps[name]
-		ok = a.installed()
+		ok = a.installed(c.here)
 		c.cache[name] = ok
 	}
 	return ok

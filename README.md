@@ -19,7 +19,9 @@ opens with its path,
 
 Files with the same application open together. Terminal applications run in this
 terminal, or in a new one when `ouvrir` runs outside a terminal (a keybinding, a file
-manager); GUI applications are detached from it.
+manager); GUI applications are detached from it. `ouvrir` runs in a terminal when it is
+in the foreground of its controlling terminal, so a keybinding of a compositor started
+from a VT login gets a new one too. `--terminal here` or `--terminal new` forces either.
 
 ## Install
 
