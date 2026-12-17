@@ -54,16 +54,39 @@ func (a App) launch(name string, files []string) launch {
 	case "shell":
 		l.argv = slices.Concat([]string{"sh", "-c", shellScript(a.value), name}, notOptions(files))
 	case "flatpak":
-		// The files between @@ go through the document portal: the sandbox can open them.
-		l.argv = slices.Concat([]string{"flatpak", "run", "--file-forwarding", a.value}, a.Args, []string{"@@"}, abs(files), []string{"@@"})
+		l.argv = flatpakRun(a.value, a.Args, files)
 	case "appimage":
 		l.argv = slices.Concat([]string{expandHome(a.value)}, a.Args, abs(files))
 	case "desktop":
-		// gio launches it as a file manager does: Exec field codes, Terminal, one run per
-		// file for %f.
-		l.argv = slices.Concat([]string{"gio", "launch", desktopFile(a.value)}, abs(files))
+		l.argv = desktopRun(a.value, files)
 	}
 	return l
+}
+
+// desktopRun returns the run that opens files with the desktop entry id.
+func desktopRun(id string, files []string) []string {
+	p := desktopFile(id)
+	id = strings.TrimSuffix(id, ".desktop")
+	switch {
+	case desktopKey(p, "DBusActivatable") != "true":
+		// gio launch runs it as a file manager does: Exec field codes, Terminal, one run per
+		// file for %f.
+		return slices.Concat([]string{"gio", "launch", p}, abs(files))
+	case desktopKey(p, "X-Flatpak") != "":
+		// Over D-Bus, the sandbox gets paths it cannot open.
+		// shortcut: the default branch and command, not the Exec line's; read them if needed.
+		return flatpakRun(desktopKey(p, "X-Flatpak"), nil, files)
+	default:
+		// gio launch exits before an application D-Bus starts answers, and the bus then
+		// drops the files: gapplication waits for the answer.
+		return slices.Concat([]string{"gapplication", "launch", id}, abs(files))
+	}
+}
+
+// flatpakRun returns the run of the flatpak app id. The files between @@ go through the
+// document portal: the sandbox can open them.
+func flatpakRun(id string, args, files []string) []string {
+	return slices.Concat([]string{"flatpak", "run", "--file-forwarding", id}, args, []string{"@@"}, abs(files), []string{"@@"})
 }
 
 // shellScript turns the tokens of a shell command into its arguments: %F and %U all the
@@ -94,8 +117,11 @@ func (a App) installed() bool {
 		info, err := os.Stat(expandHome(a.value))
 		return err == nil && info.Mode()&0o111 != 0
 	case "desktop":
-		_, err := exec.LookPath("gio")
-		return err == nil && desktopFile(a.value) != ""
+		if desktopFile(a.value) == "" {
+			return false
+		}
+		_, err := exec.LookPath(desktopRun(a.value, nil)[0]) // gio, gapplication or flatpak
+		return err == nil
 	}
 	return false
 }
@@ -111,6 +137,21 @@ var flatpaks = sync.OnceValue(func() map[string]bool {
 	}
 	return ids
 })
+
+// desktopKey returns the value of key in the desktop entry at path p, or "".
+// shortcut: the first group holding key wins; the keys read here are only in [Desktop Entry].
+func desktopKey(p, key string) string {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	for line := range strings.Lines(string(b)) {
+		if k, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) == key {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
 
 // desktopFile returns the path of the desktop entry id, as XDG_DATA_HOME and XDG_DATA_DIRS
 // rank them, or "" when none exists.

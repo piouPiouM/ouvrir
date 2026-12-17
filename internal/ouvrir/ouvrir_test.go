@@ -104,6 +104,12 @@ func TestLaunches(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "applications", "org.example.App.desktop"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "applications", "org.example.Bus.desktop"), []byte("[Desktop Entry]\nDBusActivatable = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "applications", "org.example.Box.desktop"), []byte("[Desktop Entry]\nDBusActivatable=true\nX-Flatpak=org.example.Box\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	c := mustParse(t, `
 apps:
   nvim: nvim
@@ -114,6 +120,8 @@ apps:
   gw: { flatpak: org.kde.ghostwriter }
   ob: { appimage: ~/ob.appimage, args: [--no-sandbox], env: { B: "2", A: "1" } }
   app: { desktop: org.example.App, each: true }
+  bus: { desktop: org.example.Bus.desktop }
+  box: { desktop: org.example.Box }
 `)
 	files := []string{"a b.md", "c.md"}
 	tests := []struct{ app, want string }{
@@ -125,6 +133,8 @@ apps:
 		{"gw", "gw: flatpak run --file-forwarding org.kde.ghostwriter @@ '" + dir + "/a b.md' " + dir + "/c.md @@ &"},
 		{"ob", "ob: A=1 B=2 " + dir + "/ob.appimage --no-sandbox '" + dir + "/a b.md' " + dir + "/c.md &"},
 		{"app", "app: gio launch " + dir + "/applications/org.example.App.desktop '" + dir + "/a b.md' " + dir + "/c.md &"},
+		{"bus", "bus: gapplication launch org.example.Bus '" + dir + "/a b.md' " + dir + "/c.md &"},
+		{"box", "box: flatpak run --file-forwarding org.example.Box @@ '" + dir + "/a b.md' " + dir + "/c.md @@ &"},
 		{"xdg-open", "xdg-open: xdg-open '" + dir + "/a b.md' &\nxdg-open: xdg-open " + dir + "/c.md &"},
 	}
 	for _, tt := range tests {
