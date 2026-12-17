@@ -12,8 +12,10 @@ func newCheckCmd() *cobra.Command {
 		Use:   "check",
 		Short: "List the configured applications, and whether each is installed",
 		Long: `Print the path of the configuration, then each application: ✓ installed or
-✗ missing, its kind, and what it runs; with -v, why each ✗ is missing. Only
-installed applications are offered.
+✗ missing, its kind, and what it runs. With -v, applications and tools come in
+two groups: why each ✗ is missing, then the tools that find MIME types and open
+a new terminal. Only installed applications are offered. Colors show in a
+terminal only, and NO_COLOR turns them off.
 
 An application is installed when its program is on PATH (cmd, gui, shell), its
 flatpak ID is installed (flatpak), its AppImage is executable (appimage), or its

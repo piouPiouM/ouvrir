@@ -27,7 +27,8 @@ Needs Linux, and a tool for MIME types: the first of `gio` (GLib), `xdg-mime` (x
 `file`. `file` reads the content only: Markdown is `text/plain` to it.
 
 Each tool below is optional: the first one found runs, and an application that none can run is
-not offered. `ouvrir check` marks it ✗ (`-v` says why), and fails without a MIME tool.
+not offered. `ouvrir check` marks it ✗ (`-v` says why, and which tools are used), and fails
+without a MIME tool.
 
 | For | Tools, first found wins |
 |---|---|

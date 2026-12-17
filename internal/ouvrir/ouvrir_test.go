@@ -385,7 +385,9 @@ apps:
 	}
 	for verbose, want := range map[bool]string{
 		false: "✗ xdg-open  gui · xdg-open\n",
-		true:  "✗ xdg-open  gui · xdg-open  (xdg-open: not found)\n",
+		true: "✗ xdg-open  gui · xdg-open  (xdg-open: not found)\n\nTools\n" +
+			"✗ MIME types   · gio info -a standard::content-type  (gio info, xdg-mime, file: not found)\n" +
+			"✗ new terminal · xdg-terminal-exec  (xdg-terminal-exec, x-terminal-emulator, gnome-terminal, konsole, xfce4-terminal, mate-terminal, xterm: not found)\n",
 	} {
 		var out bytes.Buffer
 		err := Check(Options{Out: &out, Err: io.Discard}, verbose)
@@ -394,6 +396,9 @@ apps:
 		}
 		if !strings.HasSuffix(out.String(), want) {
 			t.Errorf("Check(%v) printed %q, want it to end with %q", verbose, out.String(), want)
+		}
+		if strings.Contains(out.String(), "\n\nApplications\n") != verbose {
+			t.Errorf("Check(%v) printed %q, want the Applications title only when verbose", verbose, out.String())
 		}
 	}
 }
