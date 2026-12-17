@@ -271,6 +271,7 @@ versions write `"$@"` instead of `%s`, and `rules` instead of `prepend_rules`.
 make test    # also checks that config.schema.json matches the structs
 make lint
 make build   # bin/ouvrir
+make hooks   # format and lint checks before each commit that changes Go code
 ```
 
 ## License
