@@ -58,28 +58,29 @@ func (a App) launch(name string, files []string) launch {
 	case "appimage":
 		l.argv = slices.Concat([]string{expandHome(a.value)}, a.Args, abs(files))
 	case "desktop":
-		l.argv = desktopRun(a.value, files)
+		l.argv, _ = desktopRun(a.value, files)
 	}
 	return l
 }
 
-// desktopRun returns the run that opens files with the desktop entry id.
-func desktopRun(id string, files []string) []string {
+// desktopRun returns the run that opens files with the desktop entry id, and why it cannot
+// run, or "".
+func desktopRun(id string, files []string) (argv []string, missing string) {
 	p := desktopFile(id)
 	id = strings.TrimSuffix(id, ".desktop")
 	switch {
 	case desktopKey(p, "DBusActivatable") != "true":
 		// gio launch runs it as a file manager does: Exec field codes, Terminal, one run per
 		// file for %f.
-		return slices.Concat([]string{"gio", "launch", p}, abs(files))
+		return slices.Concat([]string{"gio", "launch", p}, abs(files)), notFound("gio")
 	case desktopKey(p, "X-Flatpak") != "":
 		// Over D-Bus, the sandbox gets paths it cannot open.
 		// shortcut: the default branch and command, not the Exec line's; read them if needed.
-		return flatpakRun(desktopKey(p, "X-Flatpak"), nil, files)
+		return flatpakRun(desktopKey(p, "X-Flatpak"), nil, files), notFound("flatpak")
 	default:
 		// gio launch exits before an application D-Bus starts answers, and the bus then
 		// drops the files: gapplication waits for the answer.
-		return slices.Concat([]string{"gapplication", "launch", id}, abs(files))
+		return slices.Concat([]string{"gapplication", "launch", id}, abs(files)), notFound("gapplication")
 	}
 }
 
@@ -104,26 +105,54 @@ func shellScript(s string) string {
 	return strings.NewReplacer(r...).Replace(s)
 }
 
-// installed reports whether a can run: its program is found; for flatpak, its app ID is
-// installed; for desktop, its desktop entry exists.
+// installed reports whether a can run.
 func (a App) installed() bool {
+	return a.missing() == ""
+}
+
+// missing returns why a cannot run, or "" when it can: its program is not found; for
+// flatpak, its app ID is not installed; for desktop, its desktop entry does not exist, or
+// the program that runs it.
+func (a App) missing() string {
 	switch a.kind {
 	case "cmd", "gui", "shell":
-		_, err := exec.LookPath(words(a.value)[0])
-		return err == nil
+		return notFound(words(a.value)[0])
 	case "flatpak":
-		return flatpaks()[a.value]
+		if m := notFound("flatpak"); m != "" {
+			return m
+		}
+		if !flatpaks()[a.value] {
+			return "flatpak app not installed"
+		}
+		return ""
 	case "appimage":
 		info, err := os.Stat(expandHome(a.value))
-		return err == nil && info.Mode()&0o111 != 0
+		if err != nil {
+			return "no such file"
+		}
+		if info.Mode()&0o111 == 0 {
+			return "not executable"
+		}
+		return ""
 	case "desktop":
 		if desktopFile(a.value) == "" {
-			return false
+			return "no desktop entry"
 		}
-		_, err := exec.LookPath(desktopRun(a.value, nil)[0]) // gio, gapplication or flatpak
-		return err == nil
+		_, m := desktopRun(a.value, nil)
+		return m
 	}
-	return false
+	return "unknown kind " + a.kind
+}
+
+// notFound returns "program: not found" when program is not on PATH, or "".
+func notFound(program string) string {
+	if program == "" {
+		return "no usable $HOME for ~/" // see expandHome
+	}
+	if _, err := exec.LookPath(program); err != nil {
+		return program + ": not found"
+	}
+	return ""
 }
 
 // flatpaks returns the installed flatpak app IDs, system and user.

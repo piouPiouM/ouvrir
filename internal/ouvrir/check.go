@@ -44,8 +44,8 @@ func Schema(o Options) error {
 }
 
 // Check prints the configuration path, then every application, whether it is
-// installed, and what it runs.
-func Check(o Options) error {
+// installed, and what it runs; verbose adds why it cannot run.
+func Check(o Options, verbose bool) error {
 	path, err := ConfigPath()
 	if err != nil {
 		return err
@@ -55,20 +55,23 @@ func Check(o Options) error {
 		return err
 	}
 	names := slices.Sorted(maps.Keys(c.Apps))
-	width := 0
+	width, kindWidth := 0, 0
 	for _, n := range names {
-		width = max(width, len(n))
+		width, kindWidth = max(width, len(n)), max(kindWidth, len(c.Apps[n].kind))
 	}
 	if _, err := fmt.Fprintln(o.Out, path); err != nil {
 		return err
 	}
 	for _, n := range names {
-		mark := "✓"
-		if !c.installed(n) {
-			mark = "✗"
-		}
 		a := c.Apps[n]
-		if _, err := fmt.Fprintf(o.Out, "%s %-*s  %s · %s\n", mark, width, n, a.kind, a.value); err != nil {
+		mark, why := "✓", ""
+		if m := a.missing(); m != "" {
+			mark = "✗"
+			if verbose {
+				why = "  (" + m + ")"
+			}
+		}
+		if _, err := fmt.Fprintf(o.Out, "%s %-*s  %-*s · %s%s\n", mark, width, n, kindWidth, a.kind, a.value, why); err != nil {
 			return err
 		}
 	}

@@ -7,24 +7,30 @@ import (
 )
 
 func newCheckCmd() *cobra.Command {
-	return &cobra.Command{
+	var verbose bool
+	cmd := &cobra.Command{
 		Use:   "check",
 		Short: "List the configured applications, and whether each is installed",
 		Long: `Print the path of the configuration, then each application: ✓ installed or
-✗ missing, its kind, and what it runs. Only installed applications are offered.
+✗ missing, its kind, and what it runs; with -v, why each ✗ is missing. Only
+installed applications are offered.
 
 An application is installed when its program is on PATH (cmd, gui, shell), its
-flatpak ID is installed (flatpak), its AppImage is executable (appimage), or gio
-and its desktop entry exist (desktop).
+flatpak ID is installed (flatpak), its AppImage is executable (appimage), or its
+desktop entry exists and a program that launches it is on PATH: gio, or for a
+DBusActivatable entry gapplication, or flatpak for a flatpak one (desktop).
 
 The configuration is checked as it loads: an unknown key, an application without
 exactly one kind, or a rule without match or with, or naming an unknown
 application, fails with exit status 1.`,
 		Example: `  ouvrir check                  see what each file type can open with
-  ouvrir check | grep ✗         list the applications that are not installed`,
+  ouvrir check | grep ✗         list the applications that are not installed
+  ouvrir check -v | grep ✗      and the program each one misses`,
 		Args: usage(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return ouvrir.Check(options(cmd, false))
+			return ouvrir.Check(options(cmd, false), verbose)
 		},
 	}
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "say why each ✗ application is missing, such as the program not found")
+	return cmd
 }

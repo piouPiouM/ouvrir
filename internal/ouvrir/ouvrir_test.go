@@ -1,6 +1,7 @@
 package ouvrir
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -155,6 +156,69 @@ apps:
 	}
 	if got := listFiles([]string{"a.md", "b\x1b]0;x\a.md", "c.md"}, 2); got != "a.md\n\"b\\x1b]0;x\\a.md\"\n… 1 more" {
 		t.Errorf("listFiles() = %q", got)
+	}
+}
+
+// TestMissing checks that a missing program makes an application not installed, with the
+// reason check prints, instead of a failed run.
+func TestMissing(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir) // empty: no program is found
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_DATA_HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	entries := map[string]string{
+		"plain": "[Desktop Entry]\n",
+		"bus":   "[Desktop Entry]\nDBusActivatable=true\n",
+		"box":   "[Desktop Entry]\nDBusActivatable=true\nX-Flatpak=org.example.Box\n",
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "applications"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for id, s := range entries {
+		if err := os.WriteFile(filepath.Join(dir, "applications", id+".desktop"), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plain.appimage"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := mustParse(t, `
+apps:
+  nvim: nvim
+  gw: { flatpak: org.kde.ghostwriter }
+  gone: { appimage: ~/gone.appimage }
+  plain-appimage: { appimage: ~/plain.appimage }
+  plain: { desktop: plain }
+  bus: { desktop: bus }
+  box: { desktop: box }
+  none: { desktop: none }
+`)
+	for name, want := range map[string]string{
+		"nvim":           "nvim: not found",
+		"gw":             "flatpak: not found",
+		"gone":           "no such file",
+		"plain-appimage": "not executable",
+		"plain":          "gio: not found",
+		"bus":            "gapplication: not found",
+		"box":            "flatpak: not found",
+		"none":           "no desktop entry",
+	} {
+		if got := c.Apps[name].missing(); got != want {
+			t.Errorf("%s: missing() = %q, want %q", name, got, want)
+		}
+	}
+	for verbose, want := range map[bool]string{
+		false: "✗ xdg-open  gui · xdg-open\n",
+		true:  "✗ xdg-open  gui · xdg-open  (xdg-open: not found)\n",
+	} {
+		var out bytes.Buffer
+		if err := Check(Options{Out: &out, Err: io.Discard}, verbose); err != nil {
+			t.Errorf("Check(%v) error = %v", verbose, err)
+		}
+		if !strings.HasSuffix(out.String(), want) {
+			t.Errorf("Check(%v) printed %q, want it to end with %q", verbose, out.String(), want)
+		}
 	}
 }
 

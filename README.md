@@ -23,7 +23,9 @@ terminal; GUI applications are detached from it.
 ## Install
 
 Needs Linux with `xdg-mime` (xdg-utils). The `desktop` kind needs `gio` (GLib), or
-`gapplication` (GLib) for a `DBusActivatable` entry, the `flatpak` kind `flatpak`.
+`gapplication` (GLib) for a `DBusActivatable` entry, the `flatpak` kind `flatpak`. An
+application whose program is missing is not offered: `ouvrir check` marks it ✗, and `-v`
+says why.
 
 With [mise](https://mise.jdx.dev), from the prebuilt binaries of the
 [releases](https://github.com/pioupioum/ouvrir/releases):
