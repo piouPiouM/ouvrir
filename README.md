@@ -22,8 +22,8 @@ terminal; GUI applications are detached from it.
 
 ## Install
 
-Needs Linux with `xdg-mime` (xdg-utils). The `desktop` kind needs `gio` (GLib), the
-`flatpak` kind `flatpak`.
+Needs Linux with `xdg-mime` (xdg-utils). The `desktop` kind needs `gio` (GLib), or
+`gapplication` (GLib) for a `DBusActivatable` entry, the `flatpak` kind `flatpak`.
 
 With [mise](https://mise.jdx.dev), from the prebuilt binaries of the
 [releases](https://github.com/pioupioum/ouvrir/releases):
@@ -145,7 +145,7 @@ Each application under `apps` has one kind:
 | `shell` | `sh -c` in this terminal | `%F` all, `%f` one per run; appended without them |
 | `flatpak` | detached: `flatpak run --file-forwarding ID @@ … @@` | through the document portal |
 | `appimage` | detached, `~` expanded | appended, absolute |
-| `desktop` | `gio launch`, as a file manager does | as its `Exec` line says |
+| `desktop` | `gio launch`, as a file manager does. A `DBusActivatable` entry: `flatpak run` as the `flatpak` kind for a flatpak, `gapplication launch` otherwise | as its `Exec` line says; as the `flatpak` kind; over D-Bus |
 
 `desktop` reuses the application's `.desktop` entry, wrappers included (flatpak, snap,
 AppImage). `gio mime TYPE` lists the desktop IDs for a type. Keep it for GUI

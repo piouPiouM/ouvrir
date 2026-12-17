@@ -6,20 +6,23 @@ import (
 	"strings"
 
 	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // pick asks on the terminal which of the applications names opens files, the default
 // first.
 func (c *Config) pick(names, files []string) (string, error) {
-	width := 0
+	width, kindWidth := 0, 0
 	for _, n := range names {
 		width = max(width, len(n))
+		kindWidth = max(kindWidth, len(c.Apps[n].kind))
 	}
 	options := make([]huh.Option[string], len(names))
 	for i, n := range names {
 		a := c.Apps[n]
-		options[i] = huh.NewOption(fmt.Sprintf("%-*s  %s · %s", width, n, a.kind, a.value), n)
+		options[i] = huh.NewOption(fmt.Sprintf("%-*s  %-*s · %s", width, n, kindWidth, a.kind, a.value), n)
 	}
 	choice := names[0]
 	selection := huh.NewSelect[string]().
@@ -47,9 +50,21 @@ func ask(flag string, field huh.Field) error {
 	defer func() { _ = tty.Close() }() // the answer is already read: nothing to lose
 	keys := huh.NewDefaultKeyMap()
 	keys.Quit = key.NewBinding(key.WithKeys("ctrl+c", "esc")) // esc cancels, as in fzf
-	return huh.NewForm(huh.NewGroup(field)).
-		WithTheme(huh.ThemeFunc(huh.ThemeCatppuccin)).
+	// huh never asks the terminal for its background, so it always picks the light palette.
+	dark := lipgloss.HasDarkBackground(tty, tty)
+	form := huh.NewForm(huh.NewGroup(field))
+	// huh cancels with an interrupt, which skips the last render and leaves the form on
+	// screen: quit instead, huh still returns ErrUserAborted. A real SIGINT stays one.
+	clearOnCancel := tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
+		if _, ok := msg.(tea.InterruptMsg); ok && form.State == huh.StateAborted {
+			return tea.QuitMsg{}
+		}
+		return msg
+	})
+	return form.
+		WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return huh.ThemeCatppuccin(dark) })).
 		WithKeyMap(keys).
+		WithProgramOptions(clearOnCancel). // first: it replaces the options WithInput and WithOutput add
 		WithInput(tty).
 		WithOutput(tty).
 		Run()
