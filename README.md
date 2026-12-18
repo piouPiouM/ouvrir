@@ -1,7 +1,20 @@
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/ouvrir-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/ouvrir-logo-light.png">
+    <img alt="ouvrir: your CLI file dispatcher" src="./assets/ouvrir-logo-light.png">
+  </picture>
+</div>
+
 # ouvrir
 
 Open files from the terminal with the application their type is associated with, or pick
 one in a list of the installed ones.
+
+Each type gets an ordered list of applications in one YAML file: terminal commands, shell
+pipelines, GUI programs, flatpaks, AppImages and `.desktop` entries. The first installed
+one opens the file, the others are in the picker (`ouvrir pick`), and `xdg-open` is the
+last resort.
 
 ```sh
 ouvrir notes.md                # the default application of the type
@@ -13,41 +26,16 @@ ouvrir completion zsh          # shell completion script: see Shell completion
 ouvrir --version               # the release, or a pseudo-version for a development build
 ```
 
-A file named like a command (`check`, `completion`, `help`, `init`, `pick`, `schema`)
-opens with its path,
-`ouvrir ./check`, or after `--`: `ouvrir -- check`.
+## Installation
 
-Files with the same application open together. Terminal applications run in this
-terminal, or in a new one when `ouvrir` runs outside a terminal (a keybinding, a file
-manager); GUI applications are detached from it. `ouvrir` runs in a terminal when it is
-in the foreground of its controlling terminal, so a keybinding of a compositor started
-from a VT login gets a new one too. `--terminal here` or `--terminal new` forces either.
+Linux only. `ouvrir` needs a tool for MIME types, the first found of `gio` (GLib),
+`xdg-mime` (xdg-utils) and `file`. `file` is the least accurate: it reads only the
+content, so Markdown is `text/plain` to it. The tools that launch applications are
+optional: see [Runtime tools](#runtime-tools).
 
-## Install
+### Using mise
 
-Needs Linux, and a tool for MIME types: the first of `gio` (GLib), `xdg-mime` (xdg-utils) and
-`file`. `file` reads the content only: Markdown is `text/plain` to it.
-
-Each tool below is optional: the first one found runs, and an application that none can run is
-not offered. `ouvrir check` marks it ✗ (`-v` says why, and which tools are used), and fails
-without a MIME tool.
-
-| For | Tools, first found wins |
-|---|---|
-| `desktop` kind | `gio launch` (GLib 2.68), `gtk-launch` (GTK 3); a `DBusActivatable` entry: `gapplication` (GLib), or `flatpak` for a flatpak |
-| `flatpak` kind | `flatpak` |
-| `xdg-open`, the last resort | `xdg-open` (xdg-utils), `gio open`, `kde-open`, `kde-open5` |
-| a terminal application, outside a terminal | `xdg-terminal-exec`, `$TERMINAL -e`, `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `mate-terminal`, `xterm` |
-
-`kioclient exec` and `exo-open` are not used: they run the executable or the `.desktop`
-launcher they are asked to open. `$TERMINAL` and `x-terminal-emulator` are used only when
-they are, through their symlinks, a terminal whose `-e` keeps the arguments as they are:
-`alacritty`, `foot`, `ghostty`, `kitty`, `konsole`, `st`, `urxvt`, `xterm`, or the Debian
-wrappers of GNOME, MATE and Xfce. Others, such as terminator, may join the arguments into a
-shell command line, where a file name would run as code.
-
-With [mise](https://mise.jdx.dev), from the prebuilt binaries of the
-[releases](https://github.com/pioupioum/ouvrir/releases):
+With [mise](https://mise.jdx.dev), from the prebuilt binaries of the releases:
 
 ```sh
 mise use -g github:pioupioum/ouvrir           # the latest release
@@ -60,13 +48,24 @@ Or built from source by mise, with Go 1.26:
 mise use -g go:github.com/pioupioum/ouvrir/cmd/ouvrir
 ```
 
-With Go 1.26, into `$(go env GOBIN)`:
+### Binary releases
+
+You can download the official `ouvrir` binaries, for amd64 and arm64, from the
+[releases page](https://github.com/piouPiouM/ouvrir/releases).
+
+#### Using eget
+
+[eget](https://github.com/zyedidia/eget) picks the archive of your system in the latest
+release, and extracts the binary into a directory of your `PATH`:
 
 ```sh
-go install github.com/pioupioum/ouvrir/cmd/ouvrir@latest
+eget pioupioum/ouvrir --to ~/.local/bin                 # the latest release
+eget pioupioum/ouvrir --to ~/.local/bin --tag v0.1.0    # a given release
 ```
 
-By hand, from a release (amd64 or arm64), into a directory of your `PATH`:
+#### Using GitHub CLI
+
+From a release, into a directory of your `PATH` (`arm64` instead of `amd64` on ARM):
 
 ```sh
 gh release download --repo pioupioum/ouvrir --pattern '*_linux_amd64.tar.gz'
@@ -74,65 +73,94 @@ tar -xzf ouvrir_*_linux_amd64.tar.gz ouvrir
 mv ouvrir ~/.local/bin/
 ```
 
-From a clone: `make install`.
+### Using Go
 
-Then set up the [shell completion](#shell-completion), and write a first configuration
-from your system defaults with `ouvrir init`. `ouvrir --version` shows the release.
-
-## Shell completion
-
-`ouvrir completion SHELL` prints the completion script of bash, zsh, fish or
-powershell. It completes the commands, their flags, and file names. Install it once per
-user, then open a new shell:
+With Go 1.26, into `$(go env GOBIN)`:
 
 ```sh
-# bash (needs the bash-completion package)
-mkdir -p ~/.local/share/bash-completion/completions
-ouvrir completion bash > ~/.local/share/bash-completion/completions/ouvrir
-
-# zsh: a directory of your fpath, declared before compinit in ~/.zshrc:
-#   fpath=(~/.zsh/completions $fpath); autoload -U compinit; compinit
-mkdir -p ~/.zsh/completions
-ouvrir completion zsh > ~/.zsh/completions/_ouvrir
-
-# fish
-ouvrir completion fish > ~/.config/fish/completions/ouvrir.fish
+go install github.com/pioupioum/ouvrir/cmd/ouvrir@latest
 ```
 
-To try it in the current shell only: `source <(ouvrir completion bash)` (or `zsh`), or
-`ouvrir completion fish | source`. Regenerate the script after an upgrade that adds
-commands or flags. `ouvrir completion SHELL --help` gives the system-wide paths.
+### From source
 
-## Picker
+From a clone: `make install`.
 
-`ouvrir pick` lists the installed applications of each group of files, the default first, with
-their kind and command. It draws on the terminal (`/dev/tty`), so it works with stdin
-or stdout redirected.
+## Quick start
 
-| Key | Action |
-|---|---|
-| `↑` `↓` | move |
-| `/` | filter, by name, kind or command |
-| `enter` | open with the selection |
-| `esc`, `ctrl+c` | cancel: nothing opens, exit status 130 |
+1. Create the configuration from the default applications of the system, after a
+   confirmation. See [From the system defaults](#from-the-system-defaults).
 
-## Exit status
+   ```sh
+   ouvrir init
+   ```
 
-- 0: every application started.
-- The exit status of a terminal application that failed.
-- 1: a configuration error, or an application that could not start.
-- 2: a usage error.
-- 130: the pick, or the `init` confirmation, was cancelled.
-- 128+N: a terminal application killed by signal N (130 for `ctrl+c`). `ouvrir` waits
-  for it: `ctrl+c` goes to the application, which decides whether to quit. If it quits,
-  the remaining files do not open.
+2. Open a file with the default application of its type:
 
-Detached applications are not waited for: their errors do not reach `ouvrir`. A
-missing file only gets a warning, so an editor can create it.
+   ```sh
+   ouvrir photo.jpg
+   ```
+
+3. Print the command that would run, without running it:
+
+   ```console
+   $ ouvrir -n photo.jpg
+   org.gnome.Loupe: gapplication launch org.gnome.Loupe /home/you/photo.jpg &
+   ```
+
+Then set up the [shell completion](#shell-completion).
+
+## Usage
+
+`ouvrir` opens each file with the first installed application of its type. Files with the
+same application open together; the others open with their own application, in the order
+of the files.
+
+Terminal applications run in the terminal where you call `ouvrir`. Called from outside a
+terminal (a keybinding, a file manager), `ouvrir` opens a new terminal for them. GUI
+applications are detached. `ouvrir` counts as called from a terminal only when it runs in
+the foreground of that terminal, so a compositor keybinding started from a VT login gets a
+new terminal too. `--terminal here` or `--terminal new` forces either.
+
+`ouvrir` opens files, not URLs.
+
+> [!TIP]
+> To open a file named like a command (`check`, `completion`, `help`, `init`, `pick`,
+> `schema`), give its path, `ouvrir ./check`, or put it after `--`: `ouvrir -- check`.
+
+### Picker
+
+`ouvrir pick` lists the installed applications that the [rules](#rules) configure for the
+type of the files, the default first, with their kind and command.
+
+With several files, those that offer the same applications, such as two PNG images, share
+one pick. Files that offer a different list get a pick of their own. Each pick opens its
+files before the next one shows, so cancelling a later pick leaves the earlier files open:
+
+```sh
+ouvrir pick notes.md a.png b.png   # a pick for notes.md, then one for both images
+```
+
+The picker draws on the terminal (`/dev/tty`), so it works with stdin or stdout
+redirected. With `xargs`, pass `-o` so that terminal applications get the terminal too:
+
+```sh
+find . -name '*.pdf' -print0 | xargs -0 -o ouvrir pick
+```
+
+| Key             | Action                                      |
+| --------------- | ------------------------------------------- |
+| `↑` `↓`         | move                                        |
+| `/`             | filter, by name, kind or command            |
+| `enter`         | open with the selection                     |
+| `esc`, `ctrl+c` | cancel: nothing more opens, exit status 130 |
 
 ## Configuration
 
-`~/.config/ouvrir/config.yaml` (or `$XDG_CONFIG_HOME/ouvrir/config.yaml`):
+The configuration is `~/.config/ouvrir/config.yaml` (or
+`$XDG_CONFIG_HOME/ouvrir/config.yaml`). It has two parts:
+
+- `apps`: the applications, and how each one runs. See [Applications](#applications).
+- `rules`: which applications open which files, the default first. See [Rules](#rules).
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/pioupioum/ouvrir/main/config.schema.json
@@ -159,24 +187,27 @@ Without a configuration file, every file opens with `xdg-open`.
 
 Each application under `apps` has one kind:
 
-| Kind | Runs | Files |
-|---|---|---|
-| `cmd` (or a string) | in this terminal, or a new one | appended; absolute in a new terminal |
-| `gui` | detached | appended, absolute |
-| `shell` | `sh -c` in this terminal, or a new one | `%F` all, `%f` one per run; appended without them |
-| `flatpak` | detached: `flatpak run --file-forwarding ID @@ … @@` | through the document portal |
-| `appimage` | detached, `~` expanded | appended, absolute |
-| `desktop` | `gio launch` or `gtk-launch`, as a file manager does. A `DBusActivatable` entry: `flatpak run` as the `flatpak` kind for a flatpak, `gapplication launch` otherwise | as its `Exec` line says; as the `flatpak` kind; over D-Bus |
+| Kind                | Runs                                                                  | Files                                             |
+| ------------------- | --------------------------------------------------------------------- | ------------------------------------------------- |
+| `cmd` (or a string) | in the current terminal, or a new one                                 | appended; absolute in a new terminal              |
+| `gui`               | detached                                                              | appended, absolute                                |
+| `shell`             | `sh -c` in the current terminal, or a new one                         | `%F` all, `%f` one per run; appended without them |
+| `flatpak`           | detached: `flatpak run --file-forwarding ID @@ … @@`                  | through the document portal                       |
+| `appimage`          | detached, `~` expanded                                                | appended, absolute                                |
+| `desktop`           | detached, as a file manager does: see [Runtime tools](#runtime-tools) | as its `Exec` line says                           |
 
-`desktop` reuses the application's `.desktop` entry, wrappers included (flatpak, snap,
-AppImage). `gio mime TYPE` lists the desktop IDs for a type. Keep it for GUI
-applications: a `Terminal=true` entry opens a new terminal.
+> [!TIP]
+> `desktop` reuses the application's `.desktop` entry, wrappers included (flatpak, snap,
+> AppImage). `gio mime TYPE` lists the desktop IDs for a type. Keep it for GUI
+> applications: a `Terminal=true` entry opens a new terminal.
 
-Options: `args` (before the files; not for `shell` nor `desktop`), `env`, and
-`each: true` for an application that opens one file per run.
+Each application also takes these options:
 
-An application is offered when it is installed: its program is on `PATH`, its flatpak ID
-is installed, its AppImage is executable, or its desktop entry exists.
+| Option | What it does                                                                                                            | Example                            |
+| ------ | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `args` | Arguments placed before the files. Not for `shell` and `desktop`: their command carries its own.                        | `args: [--no-sandbox]`             |
+| `env`  | Environment variables for the application.                                                                              | `env: { DESKTOPINTEGRATION: "1" }` |
+| `each` | One run per file, for an application that opens a single file at a time. `desktop` ignores it: its `Exec` line decides. | `{ cmd: jless, each: true }`       |
 
 ### Rules
 
@@ -185,8 +216,12 @@ is installed, its AppImage is executable, or its desktop entry exists.
 YAML reads them as aliases.
 
 For a file, the best match ranks first: file name, then MIME type, then MIME glob, then
-`*`. Within a rank, the rule order wins. `xdg-open` always comes last. The MIME type
-comes from `gio info`, `xdg-mime query filetype` or `file --mime-type`.
+`*`. Within a rank, the rule order wins. `xdg-open` always comes last.
+
+> [!TIP]
+> To see the MIME type that `ouvrir` matches for a file, run the first of these tools
+> that is installed: `gio info -a standard::content-type FILE`,
+> `xdg-mime query filetype FILE` or `file --mime-type FILE`.
 
 ### From the system defaults
 
@@ -194,44 +229,53 @@ comes from `gio info`, `xdg-mime query filetype` or `file --mime-type`.
 the `mimeapps.list` files that `xdg-mime default` and file managers write, desktop
 specific ones first. Each installed desktop entry becomes a `desktop` application, and
 each list of applications a rule with the MIME types that use it, defaults then added
-associations. URL schemes (`x-scheme-handler/*`) are left out.
-
-It asks before writing, and keeps the current file as `config.yaml.<date>.bak`: it
-replaces the configuration, hand-written applications included, and does not merge. `-y` (or
-`--yes`) writes without asking; `init -n` prints the configuration instead; `init -o FILE`
-(or `--output`) saves that preview to `FILE` and leaves the configuration alone; it asks
-only to replace a file, kept as a dated `.bak`. Without a
-terminal, `init` needs `-y`.
-
-### Editor completion
-
-`config.schema.json` describes the file. With the `yaml-language-server` modeline on the
-first line, editors that run it (Neovim with `yamlls`, VS Code with the YAML extension)
-complete and check the keys. The modeline points to the published schema:
-
-```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/pioupioum/ouvrir/main/config.schema.json
-```
-
-`ouvrir init` writes it pinned to the release that runs, such as `…/ouvrir/v1.2.0/…`, so
-the schema matches the binary; a development build points to `main`. Offline, write the
-schema of the installed binary and point the modeline to it:
+associations. URL schemes (`x-scheme-handler/*`) and volume types (`x-content/*`) are
+left out.
 
 ```sh
-ouvrir schema > ~/.config/ouvrir/config.schema.json   # then $schema=./config.schema.json
+ouvrir init -n | less        # preview the configuration
+ouvrir init                  # write it, after a confirmation
+ouvrir init --yes            # write it without asking, as in a script
+ouvrir init -o ouvrir.yaml   # save the preview to ouvrir.yaml; the configuration is left alone
 ```
 
-The schema cannot know your application names: `with` lists are checked when `ouvrir`
-loads the file.
+`init` replaces the configuration, hand-written applications included, and does not
+merge: the current file is kept as `config.yaml.<date>.bak`. `-o` asks only to replace a
+file, kept as a dated `.bak` too. Without a terminal, `init` needs `--yes`.
 
 ### Shell tokens
 
-In `shell` commands, `%F` (or `%U`) is all the files and `%f` (or `%u`) one file, in
-one run per file, as in `.desktop` `Exec` lines. Quoted tokens (`"%f"`, `'%F'`) work
+In `shell` commands, `%F` is all the files, and `%f` one file, in one run per file.
+`%U` and `%u` are the URL forms of these tokens in `.desktop` `Exec` lines: `ouvrir`
+passes files only, so they work as `%F` and `%f`. Quoted tokens (`"%f"`, `'%F'`) work
 too. The files reach `sh` as arguments, never pasted into the command, so any file
 name is safe. A command that uses `$` without tokens gets no files appended: use `"$@"`.
 
-## Yazi
+## Shell completion
+
+`ouvrir completion SHELL` prints the completion script of bash, zsh, fish or
+powershell. It completes the commands, their flags, and file names. Install it once per
+user, then open a new shell:
+
+```sh
+# bash (needs the bash-completion package)
+mkdir -p ~/.local/share/bash-completion/completions
+ouvrir completion bash > ~/.local/share/bash-completion/completions/ouvrir
+
+# zsh: a directory of your fpath, declared before compinit in ~/.zshrc:
+#   fpath=(~/.zsh/completions $fpath); autoload -U compinit; compinit
+mkdir -p ~/.zsh/completions
+ouvrir completion zsh > ~/.zsh/completions/_ouvrir
+
+# fish
+ouvrir completion fish > ~/.config/fish/completions/ouvrir.fish
+```
+
+To try it in the current shell only: `source <(ouvrir completion bash)` (or `zsh`), or
+`ouvrir completion fish | source`. Regenerate the script after an upgrade that adds
+commands or flags. `ouvrir completion SHELL --help` gives the system-wide paths.
+
+## Using ouvrir in Yazi
 
 To open files from [yazi](https://yazi-rs.github.io) with `ouvrir`, make it the opener
 of every file in `~/.config/yazi/yazi.toml`:
@@ -264,6 +308,41 @@ desc = "Open with: pick the application (ouvrir)"
 
 yazi passes absolute paths, so a file named `check` or `-n` stays a file. Older yazi
 versions write `"$@"` instead of `%s`, and `rules` instead of `prepend_rules`.
+
+## Runtime tools
+
+Each tool is optional. For each row, `ouvrir` uses the first tool it finds. When it finds
+none, the applications that need one are not offered: `ouvrir check` marks them ✗, and
+`ouvrir check -v` says why.
+
+| For                                        | Tools, first found wins                                                                                                             |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `desktop` kind                             | `gio launch` (GLib 2.68), `gtk-launch` (GTK 3); a `DBusActivatable` entry: `gapplication` (GLib), or `flatpak` for a flatpak        |
+| `flatpak` kind                             | `flatpak`                                                                                                                           |
+| `xdg-open`, the last resort                | `xdg-open` (xdg-utils), `gio open`, `kde-open`, `kde-open5`                                                                         |
+| a terminal application, outside a terminal | `xdg-terminal-exec`, `$TERMINAL -e`, `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `mate-terminal`, `xterm` |
+
+Some tools are left out on purpose, because they can run a file instead of opening it:
+
+- `kioclient exec` and `exo-open` run an executable or a `.desktop` launcher.
+- `$TERMINAL` and `x-terminal-emulator` are used only when they point to `alacritty`,
+  `foot`, `ghostty`, `kitty`, `konsole`, `st`, `urxvt`, `xterm`, or a Debian wrapper of
+  GNOME, MATE or Xfce. Other terminals, such as terminator, can run a file name as code.
+
+## Exit status
+
+- 0: every application started.
+- The exit status of a terminal application that failed.
+- 1: a configuration error, or an application that could not start.
+- 2: a usage error.
+- 130: the pick, or the `init` confirmation, was cancelled.
+- 128+N: a terminal application killed by signal N (130 for `ctrl+c`). `ouvrir` waits
+  for it: `ctrl+c` goes to the application, which decides whether to quit. If it quits,
+  the remaining files do not open.
+
+> [!NOTE]
+> Detached applications are not waited for: their errors do not reach `ouvrir`. A
+> missing file only gets a warning, so an editor can create it.
 
 ## Development
 
