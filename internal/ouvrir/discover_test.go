@@ -2,7 +2,9 @@ package ouvrir
 
 import (
 	"bytes"
+	"image/color"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +12,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // fakeMachine makes a machine of its own: a home, XDG directories and a PATH that hold
@@ -414,4 +417,67 @@ func TestEscapedNames(t *testing.T) {
 	if s := out.String(); strings.Contains(s, "\a") || strings.Count(s, `a\x1b]0;x\a`) != 5 {
 		t.Errorf("output = %q, want the names escaped", s)
 	}
+}
+
+func TestCurrentRow(t *testing.T) {
+	const bg = "48;2;1;2;3"
+	l := newAppList([]foundApp{
+		{name: "a", id: "a", title: "A", opensFiles: true, configured: true, App: App{kind: "desktop"}},
+		{name: "b", id: "b", title: "B", App: App{kind: "desktop"}},
+	})
+	l.line, l.width, l.showAll, l.showID = color.RGBA{1, 2, 3, 255}, 60, true, true
+	l = l.filtered()
+	for i, a := range l.rows {
+		current, other := l.row(a, true, l.columns(), []int{4, 7, 6}), l.row(a, false, l.columns(), []int{4, 7, 6})
+		if lipgloss.Width(current) != l.width {
+			t.Errorf("row %d is %d wide, want %d", i, lipgloss.Width(current), l.width)
+		}
+		for part := range strings.SplitSeq(strings.TrimSuffix(current, "\x1b[m"), "\x1b[m") {
+			if !strings.Contains(part, bg) {
+				t.Errorf("row %d: %q has no background", i, part)
+			}
+		}
+		if strings.Contains(other, bg) {
+			t.Errorf("row %d has the background of the current one", i)
+		}
+	}
+}
+
+// TestHighlight checks the contrast of the current line, as WCAG measures it: visible on the
+// background of the terminal, with text still readable.
+func TestHighlight(t *testing.T) {
+	for name, tt := range map[string]struct {
+		bg, text color.Color
+		dark     bool
+	}{
+		"black":      {color.Black, lipgloss.Color("#cccccc"), true},
+		"slate":      {lipgloss.Color("#30363d"), lipgloss.Color("#e6edf3"), true}, // a fixed #313244 did not show
+		"catppuccin": {lipgloss.Color("#1e1e2e"), lipgloss.Color("#cdd6f4"), true},
+		"white":      {color.White, lipgloss.Color("#1a1a1a"), false},
+		"light":      {lipgloss.Color("#f5fcfd"), lipgloss.Color("#1a1a1a"), false},
+	} {
+		line := highlight(tt.bg, tt.dark)
+		if c := contrast(line, tt.bg); c < 1.3 || c > 2 {
+			t.Errorf("%s: contrast with the background = %.2f, want 1.3 to 2", name, c)
+		}
+		if c := contrast(line, tt.text); c < 4.5 {
+			t.Errorf("%s: contrast with the text = %.2f, want 4.5 or more", name, c)
+		}
+	}
+}
+
+func contrast(a, b color.Color) float64 {
+	luminance := func(c color.Color) float64 {
+		linear := func(v uint32) float64 {
+			f := float64(v) / 0xffff
+			if f <= 0.04045 {
+				return f / 12.92
+			}
+			return math.Pow((f+0.055)/1.055, 2.4)
+		}
+		r, g, b, _ := c.RGBA()
+		return 0.2126*linear(r) + 0.7152*linear(g) + 0.0722*linear(b)
+	}
+	x, y := luminance(a), luminance(b)
+	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
 }

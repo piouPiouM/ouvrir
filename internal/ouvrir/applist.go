@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"image/color"
 	"os"
 	"slices"
 	"strings"
@@ -48,6 +49,7 @@ type appList struct {
 	cursor    int
 	width     int
 	height    int
+	line      color.Color // the background of the current line
 	closed    bool
 	cancelled bool
 }
@@ -65,7 +67,9 @@ func pickApps(apps []foundApp) ([]foundApp, error) {
 		return nil, fmt.Errorf("scan needs a terminal: %w", err)
 	}
 	defer func() { _ = tty.Close() }() // the answer is already read: nothing to lose
-	end, err := tea.NewProgram(newAppList(apps), tea.WithInput(tty), tea.WithOutput(tty)).Run()
+	list := newAppList(apps)
+	list.line, _ = currentLine(tty)
+	end, err := tea.NewProgram(list, tea.WithInput(tty), tea.WithOutput(tty)).Run()
 	if errors.Is(err, tea.ErrInterrupted) {
 		return nil, errCancelled
 	}
@@ -277,33 +281,46 @@ func (l appList) View() tea.View {
 	return tea.NewView(strings.Join(lines, "\n"))
 }
 
+// row renders one application. The current one gets a background over the whole line, and no
+// faint text, to read its columns across.
 func (l appList) row(a foundApp, current bool, shownColumns []column, widths []int) string {
-	pointer, mark, styles := "  ", "[ ] ", []lipgloss.Style{lipgloss.NewStyle(), styleKind, styleFaint}
+	base, faint := lipgloss.NewStyle(), styleFaint
 	if current {
-		pointer, styles[0] = styleTitle.Render("> "), styleName
+		base = base.Background(l.line)
+		faint = base
+	}
+	// Each part carries the background: a style ends with a reset, which would cut it.
+	on := func(s lipgloss.Style) lipgloss.Style { return s.Inherit(base) }
+	pointer, mark, styles := base.Render("  "), base.Render("[ ] "), []lipgloss.Style{base, on(styleKind), faint}
+	if current {
+		pointer, styles[0] = on(styleTitle).Render("> "), on(styleName)
 	}
 	if l.selected[a.name] {
-		mark = styleOK.Render("[✓] ")
+		mark = on(styleOK).Render("[✓] ")
 	}
-	tag := ""
+	tag, tagStyle := "", base
 	if !a.opensFiles {
-		tag = styleWhy.Render(tagNoFile)
+		tag, tagStyle = tagNoFile, on(styleWhy)
 	}
 	if a.configured {
-		mark, tag = styleFaint.Render("[✓] "), styleOK.Render("in config")
+		mark, tag, tagStyle = faint.Render("[✓] "), "in config", on(styleOK)
 		for i := range styles {
-			styles[i] = styleFaint.Italic(true)
+			styles[i] = faint.Italic(true)
 		}
 	}
 	s := pointer + mark
 	for i, c := range shownColumns {
 		if i == appIDColumn { // IDs are long: a narrow terminal cuts them, not the tag
-			s += pad(tag, tagWidth) + "  "
+			s += tagStyle.Render(pad(tag, tagWidth)) + base.Render("  ")
 			tag = ""
 		}
-		s += styles[i].Render(pad(shown(c.of(a)), widths[i])) + "  "
+		s += styles[i].Render(pad(shown(c.of(a)), widths[i])) + base.Render("  ")
 	}
-	return s + tag
+	s += tagStyle.Render(tag)
+	if current {
+		s += base.Render(pad("", l.width-lipgloss.Width(s)))
+	}
+	return s
 }
 
 func (l appList) help() string {

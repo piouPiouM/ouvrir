@@ -2,6 +2,7 @@ package ouvrir
 
 import (
 	"fmt"
+	"image/color"
 	"os"
 	"slices"
 	"strings"
@@ -51,7 +52,8 @@ func ask(flag string, field huh.Field) error {
 	defer func() { _ = tty.Close() }() // the answer is already read: nothing to lose
 	keys := huh.NewDefaultKeyMap()
 	// huh never asks the terminal for its background, so it always picks the light palette.
-	dark := lipgloss.HasDarkBackground(tty, tty)
+	line, dark := currentLine(tty)
+	width := 0
 	form := huh.NewForm(huh.NewGroup(field))
 	// huh cancels with an interrupt, which skips the last render and leaves the form on
 	// screen: quit instead, huh still returns ErrUserAborted. A real SIGINT stays one.
@@ -60,18 +62,50 @@ func ask(flag string, field huh.Field) error {
 		if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "esc" && !slices.ContainsFunc(field.KeyBinds(), func(b key.Binding) bool { return key.Matches(k, b) }) {
 			return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
 		}
+		if size, ok := msg.(tea.WindowSizeMsg); ok {
+			width = size.Width
+		}
 		if _, ok := msg.(tea.InterruptMsg); ok && form.State == huh.StateAborted {
 			return tea.QuitMsg{}
 		}
 		return msg
 	})
 	return form.
-		WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return huh.ThemeCatppuccin(dark) })).
+		WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return pickTheme(dark, line, width) })).
 		WithKeyMap(keys).
 		WithProgramOptions(clearOnCancel). // first: it replaces the options WithInput and WithOutput add
 		WithInput(tty).
 		WithOutput(tty).
 		Run()
+}
+
+// pickTheme is the theme of the forms, with the background line over the whole current line
+// of a list, in a terminal of this width: 0 while it is not known.
+func pickTheme(dark bool, line color.Color, width int) *huh.Styles {
+	t := huh.ThemeCatppuccin(dark)
+	f := &t.Focused
+	f.SelectSelector = f.SelectSelector.Background(line)
+	f.SelectedOption = f.SelectedOption.Background(line).
+		Width(max(0, width-f.Base.GetHorizontalFrameSize()-lipgloss.Width(f.SelectSelector.String())))
+	return t
+}
+
+// currentLine returns the background of the current line of a list, and whether the terminal
+// is dark. No fixed color stands out in every theme: it is made from the background the
+// terminal reports, or black when it does not answer.
+func currentLine(tty *os.File) (line color.Color, dark bool) {
+	bg, err := lipgloss.BackgroundColor(tty, tty)
+	if err != nil || bg == nil {
+		bg = color.Black
+	}
+	dark = tea.BackgroundColorMsg{Color: bg}.IsDark()
+	return highlight(bg, dark), dark
+}
+
+// highlight moves bg a seventh of the way to white, or to black for a light one: enough to
+// see the line, and the text colors of the theme stay readable on it.
+func highlight(bg color.Color, dark bool) color.Color {
+	return lipgloss.Blend1D(8, bg, lipgloss.LightDark(dark)(color.Black, color.White))[1]
 }
 
 // listFiles returns the files one per line, the first n only, as shown.
