@@ -34,10 +34,10 @@ hooks:
 fonts:
 	internal/tools/genlogo/fetch-fonts.sh
 
-## logo: Generate the light and dark PNG logos into assets/
+## logo: Generate the light and dark WebP logos into assets/
 logo: fonts
-	$(GO) run ./internal/tools/genlogo -svg assets/ouvrir-logo.svg -fonts internal/tools/genlogo/fonts -size 400 -out assets/ouvrir-logo-light.png
-	$(GO) run ./internal/tools/genlogo -svg assets/ouvrir-logo.svg -fonts internal/tools/genlogo/fonts -size 400 -dark-mode -out assets/ouvrir-logo-dark.png
+	$(GO) run ./internal/tools/genlogo -svg assets/ouvrir-logo.svg -fonts internal/tools/genlogo/fonts -size 400 -out assets/ouvrir-logo-light.webp
+	$(GO) run ./internal/tools/genlogo -svg assets/ouvrir-logo.svg -fonts internal/tools/genlogo/fonts -size 400 -dark-mode -out assets/ouvrir-logo-dark.webp
 
 ## clean: Remove build artifacts
 clean:
