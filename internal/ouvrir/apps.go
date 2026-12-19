@@ -179,24 +179,27 @@ func firstFound(commands ...[]string) (cmd []string, missing string) {
 // found reports whether the command c can run: its program is on PATH, and for gio, knows
 // the subcommand c[1]. gio launch came with GLib 2.68.
 func found(c []string) bool {
-	p, err := exec.LookPath(c[0])
-	if err != nil || c[0] != "gio" {
+	if c[0] != "gio" {
+		_, err := exec.LookPath(c[0])
 		return err == nil
 	}
 	gioMu.Lock()
 	defer gioMu.Unlock()
-	key := p + " " + c[1]
+	key := os.Getenv("PATH") + " " + c[1]
 	known, ok := gioKnows[key]
 	if !ok {
-		known = exec.Command(p, "help", c[1]).Run() == nil
+		p, err := exec.LookPath("gio")
+		known = err == nil && exec.Command(p, "help", c[1]).Run() == nil
 		gioKnows[key] = known
 	}
 	return known
 }
 
 var (
-	gioMu    sync.Mutex
-	gioKnows = map[string]bool{} // "path subcommand" → whether that gio knows it
+	gioMu sync.Mutex
+	// "PATH subcommand" → whether the gio there knows it. Without it, a discovery searches
+	// every directory of PATH again for each desktop entry.
+	gioKnows = map[string]bool{}
 )
 
 // flatpakRun returns the run of the flatpak app id. The files between @@ go through the

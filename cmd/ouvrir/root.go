@@ -47,6 +47,7 @@ Exit status:
   ouvrir -n notes.md           print the command instead of running it
   ouvrir pick notes.md         choose the application in a list
   ouvrir init                  write a configuration from the system defaults
+  ouvrir info scan             add installed applications to the configuration
   ouvrir ./check               open a file named like a command
   ouvrir -- check              the same`,
 		Args:              usage(cobra.MinimumNArgs(1)),
@@ -67,7 +68,7 @@ Exit status:
 	root.Flags().Var(&terminal, "terminal", terminalUsage)
 	root.Flags().SetInterspersed(false) // after the first file, a file named -n is a file
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
-	root.AddCommand(newPickCmd(), newCheckCmd(), newInitCmd(), newSchemaCmd())
+	root.AddCommand(newPickCmd(), newCheckCmd(), newInitCmd(), newInfoCmd(), newSchemaCmd())
 	return root
 }
 

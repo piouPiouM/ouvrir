@@ -40,6 +40,11 @@ func schemaURL() string {
 	return "https://raw.githubusercontent.com/pioupioum/ouvrir/" + ref + "/config.schema.json"
 }
 
+// modeline returns the first line of a configuration ouvrir writes: editors read it.
+func modeline() string {
+	return "# yaml-language-server: $schema=" + schemaURL() + "\n"
+}
+
 // Schema prints the JSON schema of the configuration, for editor completion.
 func Schema(o Options) error {
 	_, err := o.Out.Write(schema)
@@ -92,6 +97,11 @@ func Check(o Options, verbose bool) error {
 	if _, err := lipgloss.Fprint(o.Out, b.String()); err != nil {
 		return err
 	}
+	return needMimeTool()
+}
+
+// needMimeTool fails when no tool finds MIME types.
+func needMimeTool() error {
 	if _, m := firstFound(mimeTools...); m != "" {
 		return fmt.Errorf("%s: install glib, xdg-utils or file, without one files match by name only, not by MIME type", m)
 	}
