@@ -3,6 +3,7 @@ package ouvrir
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -49,13 +50,16 @@ func ask(flag string, field huh.Field) error {
 	}
 	defer func() { _ = tty.Close() }() // the answer is already read: nothing to lose
 	keys := huh.NewDefaultKeyMap()
-	keys.Quit = key.NewBinding(key.WithKeys("ctrl+c", "esc")) // esc cancels, as in fzf
 	// huh never asks the terminal for its background, so it always picks the light palette.
 	dark := lipgloss.HasDarkBackground(tty, tty)
 	form := huh.NewForm(huh.NewGroup(field))
 	// huh cancels with an interrupt, which skips the last render and leaves the form on
 	// screen: quit instead, huh still returns ErrUserAborted. A real SIGINT stays one.
 	clearOnCancel := tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
+		// esc cancels, as in fzf, unless the field has a use for it: to leave its filter.
+		if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "esc" && !slices.ContainsFunc(field.KeyBinds(), func(b key.Binding) bool { return key.Matches(k, b) }) {
+			return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+		}
 		if _, ok := msg.(tea.InterruptMsg); ok && form.State == huh.StateAborted {
 			return tea.QuitMsg{}
 		}

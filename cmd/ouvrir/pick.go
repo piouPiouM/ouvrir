@@ -22,7 +22,8 @@ Keys:
   up, down     move
   /            filter by name, kind or command
   enter        open with the selection
-  esc, ctrl+c  cancel: nothing opens, exit status 130`,
+  esc          leave the filter, or cancel
+  ctrl+c       cancel: nothing opens, exit status 130`,
 		Example: `  ouvrir pick notes.md               choose how to open a Markdown file
   ouvrir pick notes.md a.png b.png   a pick for notes.md, then one for both images
   ouvrir pick -n notes.md            print the chosen command, run nothing`,

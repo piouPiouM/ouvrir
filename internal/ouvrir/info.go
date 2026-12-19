@@ -1,0 +1,149 @@
+package ouvrir
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"charm.land/lipgloss/v2"
+	"go.yaml.in/yaml/v3"
+)
+
+// Mime prints the MIME type of each file, as the rules match it. It reports the files
+// without one, and fails after the others.
+func Mime(files []string, o Options) error {
+	if err := needMimeTool(); err != nil {
+		return err
+	}
+	failed := false
+	for i, mime := range mapParallel(files, mimeType) {
+		if mime == "" {
+			failed = true
+			why := "no MIME type"
+			if _, err := os.Stat(files[i]); err != nil {
+				why = errors.Unwrap(err).Error()
+			}
+			if _, err := fmt.Fprintf(o.Err, "ouvrir: %s: %s\n", shown(files[i]), why); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := fmt.Fprintf(o.Out, "%s: %s\n", shown(files[i]), mime); err != nil {
+			return err
+		}
+	}
+	if failed {
+		return &ExitError{Code: 1}
+	}
+	return nil
+}
+
+// AppKind prints the kind and value of the applications whose name contains name, or with
+// exact, of the one called name, to copy into the configuration. Several get their name in
+// a comment. It reports the options their desktop entries add.
+func AppKind(name string, exact bool, o Options) error {
+	name = strings.TrimSpace(strings.TrimSuffix(name, ".desktop"))
+	if name == "" {
+		return errors.New("the name of the application is empty")
+	}
+	find := search
+	if exact {
+		find = lookup
+	}
+	apps := find(name)
+	if len(apps) == 0 {
+		return fmt.Errorf("no application %s: no desktop entry, program on PATH or AppImage has this name", shown(name))
+	}
+	lines, width := make([]string, len(apps)), 0
+	for i, a := range apps {
+		key := a.kind
+		if key == "cmd" {
+			key = a.name // the short form: name: command
+		}
+		line, err := yaml.Marshal(map[string]string{key: a.value})
+		if err != nil {
+			return err
+		}
+		lines[i] = strings.TrimSpace(string(line))
+		width = max(width, lipgloss.Width(lines[i]))
+	}
+	for i, a := range apps {
+		line := lines[i]
+		if len(apps) > 1 {
+			line = pad(line, width) + "  # " + shown(a.title)
+		}
+		if _, err := fmt.Fprintln(o.Out, line); err != nil {
+			return err
+		}
+		if len(a.Args) == 0 && len(a.Env) == 0 {
+			continue
+		}
+		full, err := marshalApps(map[string]App{a.name: a.App}, 2)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(o.Err, "With the options of its desktop entry:\n%s", full); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Scan asks which applications of this machine to add to the configuration, and adds them.
+func Scan(o Options) error {
+	path, err := ConfigPath()
+	if err != nil {
+		return err
+	}
+	c, err := loadConfig(path)
+	if err != nil {
+		return err
+	}
+	found := c.scan()
+	if !slices.ContainsFunc(found, func(a foundApp) bool { return !a.configured }) {
+		_, err := fmt.Fprintln(o.Out, "No application to add: the configuration has all those found.")
+		return err
+	}
+	picked, err := pickApps(found)
+	if err != nil {
+		return err
+	}
+	if len(picked) == 0 {
+		_, err := fmt.Fprintln(o.Out, "Nothing selected: the configuration is unchanged.")
+		return err
+	}
+	return saveApps(path, c.keyed(picked), o)
+}
+
+// saveApps adds apps to the configuration file at path, created if needed.
+func saveApps(path string, apps map[string]App, o Options) error {
+	if p, err := filepath.EvalSymlinks(path); err == nil {
+		path = p // writeConfig would replace a link to a dotfiles repository by a file
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		data = []byte(modeline() + "\n")
+	} else if err != nil {
+		return err
+	}
+	data, err = addApps(data, apps)
+	if err != nil {
+		return err
+	}
+	backup, err := writeConfig(path, data, time.Now())
+	if err != nil {
+		return err
+	}
+	msg := fmt.Sprintf("Added to %s: %s\n", path, strings.Join(slices.Sorted(maps.Keys(apps)), ", "))
+	if backup != "" {
+		msg += fmt.Sprintf("The previous file is %s\n", backup)
+	}
+	_, err = fmt.Fprint(o.Out, msg+"Name them in the with list of a rule to open files with them.\n")
+	return err
+}

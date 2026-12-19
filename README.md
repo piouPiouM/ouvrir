@@ -22,6 +22,9 @@ ouvrir pick notes.md img.png   # pick one per type, in a list
 ouvrir -n notes.md             # print the command instead of running it
 ouvrir check                   # list the applications, and whether each is installed
 ouvrir init                    # write the configuration from the system defaults
+ouvrir info mime notes.md      # print the MIME type of files, to write rules
+ouvrir info app firefox        # print the kind of an application, to write apps
+ouvrir info scan               # pick installed applications to add to the configuration
 ouvrir completion zsh          # shell completion script: see Shell completion
 ouvrir --version               # the release, or a pseudo-version for a development build
 ```
@@ -124,7 +127,7 @@ new terminal too. `--terminal here` or `--terminal new` forces either.
 `ouvrir` opens files, not URLs.
 
 > [!TIP]
-> To open a file named like a command (`check`, `completion`, `help`, `init`, `pick`,
+> To open a file named like a command (`check`, `completion`, `help`, `info`, `init`, `pick`,
 > `schema`), give its path, `ouvrir ./check`, or put it after `--`: `ouvrir -- check`.
 
 ### Picker
@@ -152,7 +155,8 @@ find . -name '*.pdf' -print0 | xargs -0 -o ouvrir pick
 | `↑` `↓`         | move                                        |
 | `/`             | filter, by name, kind or command            |
 | `enter`         | open with the selection                     |
-| `esc`, `ctrl+c` | cancel: nothing more opens, exit status 130 |
+| `esc`           | leave the filter, or cancel                 |
+| `ctrl+c`        | cancel: nothing more opens, exit status 130 |
 
 ## Configuration
 
@@ -219,9 +223,53 @@ For a file, the best match ranks first: file name, then MIME type, then MIME glo
 `*`. Within a rank, the rule order wins. `xdg-open` always comes last.
 
 > [!TIP]
-> To see the MIME type that `ouvrir` matches for a file, run the first of these tools
-> that is installed: `gio info -a standard::content-type FILE`,
-> `xdg-mime query filetype FILE` or `file --mime-type FILE`.
+> `ouvrir info mime FILE...` prints the MIME type that `ouvrir` matches for each file.
+
+### From the installed applications
+
+`ouvrir info app NAME` prints the kind of the applications whose name or application ID
+contains `NAME`, to copy under `apps`:
+
+```console
+$ ouvrir info app nvim
+nvim: nvim
+$ ouvrir info app obsidian
+appimage: ~/AppImages/obsidian.appimage
+$ ouvrir info app proton
+desktop: proton-mail         # Proton Mail
+desktop: proton-pass         # Proton Pass
+desktop: proton.vpn.app.gtk  # Proton VPN
+$ ouvrir info app --exact "Proton Pass"
+desktop: proton-pass
+```
+
+The kind depends on how the application was installed: firefox is
+`desktop: org.mozilla.firefox` from a distribution package, and
+`flatpak: org.mozilla.firefox` from a flatpak. `--exact` (`-e`) matches the whole name only.
+
+`ouvrir info scan` lists the installed applications that open files, and adds those you
+select to `apps`. Those already there are tagged `in config`. Then name the new ones in a
+[rule](#rules): an application without a rule opens nothing.
+
+| Key             | Action                                      |
+| --------------- | ------------------------------------------- |
+| `↑` `↓`         | move                                        |
+| `space`, `x`    | select, or not                              |
+| `ctrl+a`        | select all, or none                         |
+| `/`             | filter, by name, kind or app ID             |
+| `s`             | sort by the next column shown               |
+| `i`             | show or hide the app IDs                    |
+| `a`             | show or hide those that take no file        |
+| `enter`         | add the selection                           |
+| `esc`           | clear the filter, or cancel                 |
+| `ctrl+c`        | cancel: nothing is written, exit status 130 |
+
+> [!NOTE]
+> The scan leaves out:
+>
+> - applications that take no file, such as a VPN client: `a` shows them.
+> - entries hidden from the menus, and terminal programs without a desktop entry: add those
+>   with `info app`.
 
 ### From the system defaults
 
@@ -333,9 +381,10 @@ Some tools are left out on purpose, because they can run a file instead of openi
 
 - 0: every application started.
 - The exit status of a terminal application that failed.
-- 1: a configuration error, or an application that could not start.
+- 1: a configuration error, an application that could not start, or for `info`, a file or
+  an application that was not found.
 - 2: a usage error.
-- 130: the pick, or the `init` confirmation, was cancelled.
+- 130: the pick, the `info scan` list or the `init` confirmation was cancelled.
 - 128+N: a terminal application killed by signal N (130 for `ctrl+c`). `ouvrir` waits
   for it: `ctrl+c` goes to the application, which decides whether to quit. If it quits,
   the remaining files do not open.

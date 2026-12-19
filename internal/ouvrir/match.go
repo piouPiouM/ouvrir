@@ -64,8 +64,8 @@ func (c *Config) candidates(mime, base string, installed func(string) bool) []st
 
 // mapParallel returns f of each item, in order, with at most one call per CPU at a time:
 // each MIME tool run takes milliseconds, xdg-mime tens, mostly waiting on its shell script.
-func mapParallel(items []string, f func(string) string) []string {
-	out := make([]string, len(items))
+func mapParallel[T any](items []string, f func(string) T) []T {
+	out := make([]T, len(items))
 	sem := make(chan struct{}, runtime.NumCPU())
 	var wg sync.WaitGroup
 	for i, it := range items {
