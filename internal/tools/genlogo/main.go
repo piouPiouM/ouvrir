@@ -1,5 +1,5 @@
 // Command genlogo composes the square ouvrir icon with its wordmark into a
-// horizontal PNG lockup with a transparent background.
+// horizontal WebP lockup with a transparent background.
 package main
 
 import (
@@ -33,8 +33,8 @@ func run() error {
 	svgPath := flag.String("svg", "", "Path to the square icon SVG file (required)")
 	title := flag.String("title", "ouvrir", "Main brand title")
 	subtitle := flag.String("subtitle", "Your CLI File Dispatcher", "Subtitle text")
-	height := flag.Int("size", 256, "Output PNG height in pixels (width scales proportionally)")
-	output := flag.String("out", "logo.png", "Output PNG file path")
+	height := flag.Int("size", 256, "Output WebP height in pixels (width scales proportionally)")
+	output := flag.String("out", "logo.webp", "Output WebP file path")
 	darkText := flag.Bool("dark-mode", false, "Use light text for dark backgrounds")
 	fontsDir := flag.String("fonts", "", "Directory of extra font files, as fetch-fonts.sh downloads them (default: system fonts only)")
 	flag.Parse()
@@ -151,26 +151,28 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("resolving output path: %w", err)
 	}
-	if err := renderPNG(tmpFile.Name(), absOut, *fontsDir, *height); err != nil {
+	tmpPNG := tmpFile.Name() + ".png"
+	defer func() { _ = os.Remove(tmpPNG) }()
+	if err := renderPNG(tmpFile.Name(), tmpPNG, *fontsDir, *height); err != nil {
 		return fmt.Errorf("rendering: %w", err)
 	}
-	if err := optimizePNG(absOut); err != nil {
-		return fmt.Errorf("optimizing: %w", err)
+	if err := encodeWebP(tmpPNG, absOut); err != nil {
+		return fmt.Errorf("encoding: %w", err)
 	}
 
 	fmt.Printf("Generated %s (%dx%d px, transparent background)\n", *output, outW, *height)
 	return nil
 }
 
-// optimizePNG losslessly recompresses pngFile in place with oxipng, when it is installed.
-func optimizePNG(pngFile string) error {
-	if _, err := exec.LookPath("oxipng"); err != nil {
-		fmt.Fprintln(os.Stderr, "oxipng not found in PATH: PNG left unoptimized")
-		return nil
+// encodeWebP compresses pngFile into webpFile with cwebp. Near-lossless keeps the text
+// edges sharp for about 20% less than lossless.
+func encodeWebP(pngFile, webpFile string) error {
+	out, err := exec.Command("cwebp", "-quiet", "-near_lossless", "60", "-z", "9", "-metadata", "none", pngFile, "-o", webpFile).CombinedOutput()
+	if errors.Is(err, exec.ErrNotFound) {
+		return errors.New("cwebp not found in PATH (install webp or libwebp-tools)")
 	}
-	out, err := exec.Command("oxipng", "--opt", "max", "--strip", "safe", "--alpha", "--quiet", pngFile).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("oxipng: %w (%s)", err, out)
+		return fmt.Errorf("cwebp: %w (%s)", err, out)
 	}
 	return nil
 }

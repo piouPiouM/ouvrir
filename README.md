@@ -1,8 +1,8 @@
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/ouvrir-logo-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/ouvrir-logo-light.png">
-    <img alt="ouvrir: your CLI file dispatcher" src="./assets/ouvrir-logo-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/ouvrir-logo-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/ouvrir-logo-light.webp">
+    <img alt="ouvrir: your CLI file dispatcher" src="./assets/ouvrir-logo-light.webp">
   </picture>
 </div>
 
