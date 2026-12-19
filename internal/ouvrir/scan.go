@@ -279,9 +279,12 @@ func foldLists(data []byte) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// writeConfig writes data to path. It returns the backup of the old file, or "" when there was none. Each run makes its own
+// writeConfig writes data to path, through a link to a dotfiles repository. It returns the backup of the old file, or "" when there was none. Each run makes its own
 // backup: a second run must not replace the backup of a hand-written file.
 func writeConfig(path string, data []byte, now time.Time) (string, error) {
+	if p, err := filepath.EvalSymlinks(path); err == nil {
+		path = p
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -297,6 +300,11 @@ func writeConfig(path string, data []byte, now time.Time) (string, error) {
 	}
 	if err := tmp.Close(); err != nil {
 		return "", err
+	}
+	if info, err := os.Stat(path); err == nil {
+		if err := os.Chmod(tmp.Name(), info.Mode().Perm()); err != nil {
+			return "", err
+		}
 	}
 	// A link, not a rename: the old file stays at path until the new one replaces it.
 	backup := path + "." + now.Format("20060102-150405") + ".bak"

@@ -100,6 +100,8 @@ func insertApps(data []byte, apps map[string]App) ([]byte, error) {
 			at, header = key.Line, ""
 			switch {
 			case value.Kind == yaml.ScalarNode && value.Value == "": // apps: alone
+			case value.Kind == yaml.MappingNode && len(value.Content) == 0: // apps: {}, as init writes it without any
+				lines[at-1] = strings.Replace(lines[at-1], " {}", "", 1)
 			case value.Kind == yaml.MappingNode && value.Style&yaml.FlowStyle == 0:
 				indent = value.Content[0].Column - 1
 				at = len(lines)

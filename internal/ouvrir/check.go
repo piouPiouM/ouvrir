@@ -67,7 +67,7 @@ func Check(o Options, verbose bool) error {
 	here := inTerminal()
 	for _, n := range slices.Sorted(maps.Keys(c.Apps)) {
 		a := c.Apps[n]
-		apps = append(apps, row{name: n, kind: a.kind, value: a.value, missing: a.missing(here)})
+		apps = append(apps, row{name: shown(n), kind: a.kind, value: shown(a.value), missing: a.missing(here)})
 	}
 	type group struct {
 		title string

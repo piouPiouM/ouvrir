@@ -222,7 +222,7 @@ apps:
 	// the directories ouvrir searched, not in a relative one.
 	fakePath(t, map[string]string{"gio": `[ "$2" != launch ]`, "gtk-launch": ""})
 	t.Setenv("XDG_DATA_DIRS", "rel:/usr/share")
-	want := "app: XDG_DATA_HOME=" + dir + " XDG_DATA_DIRS=/usr/share gtk-launch org.example.App '" + dir + "/a b.md' " + dir + "/c.md &"
+	want := "app: XDG_DATA_HOME=" + dir + " XDG_DATA_DIRS=/usr/share gtk-launch org.example.App.desktop '" + dir + "/a b.md' " + dir + "/c.md &"
 	if got := c.Apps["app"].launch("app", files, true).String(); got != want {
 		t.Errorf("launch() =\n%s\nwant\n%s", got, want)
 	}

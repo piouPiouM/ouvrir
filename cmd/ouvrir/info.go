@@ -58,8 +58,8 @@ With --exact, the first that is called NAME wins:
   2. a program on PATH: cmd, in its short form, NAME: NAME
   3. an AppImage file, with or without a version after NAME
 
-When a desktop entry adds arguments or environment variables, the complete
-entry follows on stderr.`,
+When a desktop entry adds arguments or environment variables, or opens one file
+at a time, the complete entry follows on stderr.`,
 		Example: `  ouvrir info app nvim            nvim: nvim
   ouvrir info app firefox         desktop: org.mozilla.firefox
   ouvrir info app proton          every application with proton in its name

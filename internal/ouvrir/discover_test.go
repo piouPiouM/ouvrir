@@ -46,7 +46,7 @@ func machine(t *testing.T) string {
 	t.Helper()
 	const magic = "\x7fELF\x02\x01\x01\x00AI\x02"
 	return fakeMachine(t, map[string]string{
-		"nvim": "", "vim": "", "firefox": "", "obsidian": "", "flatpak": "", "gio": "", "tool": "",
+		"nvim": "", "vim": "", "firefox": "", "obsidian": "", "flatpak": "", "gio": "", "tool": "", "loupe": "",
 	}, map[string]string{
 		"system/applications/org.mozilla.firefox.desktop": entry("Name=Firefox\nExec=firefox %u"),
 		"data/applications/obsidian.desktop":              entry("Name=Obsidian\nExec=env DESKTOPINTEGRATION=1 \"HOME/My-Apps/obsidian.appimage\" --no-sandbox %U"),
@@ -60,6 +60,10 @@ func machine(t *testing.T) string {
 		"system/applications/uninstalled.desktop":         entry("Name=Gone\nExec=gone %f"),
 		"system/applications/org.example.Deleted.desktop": entry("Name=Deleted\nExec=tool %f"),
 		"data/applications/org.example.Deleted.desktop":   entry("Name=Deleted\nExec=tool %f\nHidden=true"),
+		"data/applications/org.telegram.desktop.desktop":  entry("Name=Telegram\nComment=a\\,b\nStartupNotify=\nExec=tool -- %u"), // invalid keys, not in use
+		"system/applications/org.gnome.Loupe.desktop":     entry("Name=Loupe\nExec=loupe %U"),
+		"system/applications/stale.desktop":               entry("Name=Stale\nExec=gone --open=%f"),
+		"system/applications/noexec.desktop":              entry("Name=Nothing"),
 		"My-Apps/obsidian.appimage":                       "",
 		"My-Apps/Krita-5.2.AppImage":                      "",
 		"Elsewhere/no-extension":                          magic,
@@ -88,8 +92,14 @@ func TestAppKindExact(t *testing.T) {
 		"deleted":             "",
 		"script":              "",
 		"skipped":             "",
-		"./nvim":              "",
-		"":                    "",
+		"stale":               "",
+		"nothing":             "",
+
+		"org.telegram.desktop":         "desktop: org.telegram.desktop\n",
+		"org.telegram.desktop.desktop": "desktop: org.telegram.desktop\n",
+		"Krita-5.2.AppImage":           "appimage: ~/My-Apps/Krita-5.2.AppImage\n",
+		"./nvim":                       "",
+		"":                             "",
 	} {
 		checkAppKind(t, name, true, want)
 	}
@@ -137,7 +147,7 @@ func names(apps []foundApp) []string {
 
 func TestScan(t *testing.T) {
 	machine(t)
-	c := mustParse(t, "apps: { ff: { desktop: org.mozilla.firefox }, vim: nvim, box: { desktop: org.example.Box }, h: { desktop: hidden } }")
+	c := mustParse(t, "apps: { ff: { desktop: org.mozilla.firefox }, vim: nvim, loupe: { gui: loupe --new }, box: { desktop: org.example.Box }, h: { desktop: hidden } }")
 	var opens, noFiles, configured []string
 	for _, a := range c.scan() {
 		switch {
@@ -153,9 +163,9 @@ func TestScan(t *testing.T) {
 		name      string
 		got, want []string
 	}{
-		{"new", opens, []string{"Krita-5.2", "acme-links", "no-extension", "obsidian", "odd", "vim-cmd"}},
+		{"new", opens, []string{"Krita-5.2", "acme-links", "no-extension", "obsidian", "odd", "org.telegram.desktop", "vim-cmd"}},
 		{"no files", noFiles, []string{"com.acme.vpn", "settings"}},
-		{"configured", configured, []string{"box", "ff", "h"}}, // even hidden from the menus
+		{"configured", configured, []string{"box", "ff", "h", "loupe"}}, // even hidden from the menus
 	} {
 		if got := slices.Sorted(slices.Values(tt.got)); !slices.Equal(got, tt.want) {
 			t.Errorf("%s = %q, want %q", tt.name, got, tt.want)
@@ -175,6 +185,9 @@ func TestShortID(t *testing.T) {
 		"org.mate.Default":               "org.mate.Default",
 		"gnome":                          "gnome",
 		"vivaldi-stable":                 "vivaldi-stable",
+		"org.telegram.desktop":           "telegram",
+		"libreoffice24.8-writer":         "libreoffice24.8-writer",
+		"tool-1.2":                       "tool-1.2",
 	} {
 		if got := shortID(id); got != want {
 			t.Errorf("shortID(%q) = %q, want %q", id, got, want)
@@ -269,6 +282,10 @@ func TestAppList(t *testing.T) {
 		t.Errorf("selected = %v, cancelled = %v, want kdrive and z.maps", l.selected, l.cancelled)
 	}
 	m = newAppList(apps)
+	press("/")
+	m, _ = m.Update(tea.PasteMsg{Content: "Maps"})
+	check("pasted filter", "z.maps")
+	m = newAppList(apps)
 	if l := press("esc"); !l.cancelled {
 		t.Error("esc without a filter must cancel")
 	}
@@ -303,12 +320,13 @@ func TestSaveApps(t *testing.T) {
 		"multi-line command": {"apps:\n  nvim:\n    shell: |\n      nvim %F\n      # end\n\n" + rules, "apps:\n  nvim:\n    shell: |\n      nvim %F\n      # end" + added + "\n" + rules},
 		"no apps":            {"# mine", "# mine\napps:" + added},
 		"empty apps":         {"apps:\nrules: []\n", "apps:" + added + "rules: []\n"},
+		"empty flow apps":    {"apps: {} # none\nrules: []\n", "apps: # none" + added + "rules: []\n"},
 		"flow apps":          {"apps: { nvim: nvim }\n", ""},
 		"flow document":      {"{ rules: [] }\n", ""},
 	} {
 		// A link, as dotfiles managers make: it must survive.
 		target, link := filepath.Join(home, "dotfiles.yaml"), filepath.Join(home, "link.yaml")
-		if err := os.WriteFile(target, []byte(tt.before), 0o600); err != nil {
+		if err := os.WriteFile(target, []byte(tt.before), 0o640); err != nil { //nolint:gosec // not the mode of a temporary file
 			t.Fatal(err)
 		}
 		_ = os.Remove(link)
@@ -328,6 +346,9 @@ func TestSaveApps(t *testing.T) {
 		if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
 			t.Errorf("%s: the link was replaced", name)
 		}
+		if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o640 {
+			t.Errorf("%s: the mode changed", name)
+		}
 		// Each write keeps a backup named to the second.
 		backups, _ := filepath.Glob(target + ".*.bak")
 		for _, b := range backups {
@@ -340,5 +361,57 @@ func TestSaveApps(t *testing.T) {
 	}
 	if got := readFile(t, path); !strings.HasPrefix(got, "# yaml-language-server: $schema=") {
 		t.Errorf("new file = %q, want the modeline first", got)
+	}
+}
+
+func TestAppImageOnPath(t *testing.T) {
+	home := fakeMachine(t, nil, map[string]string{"bin/krita": "\x7fELF\x02\x01\x01\x00AI\x02"})
+	t.Setenv("PATH", filepath.Join(home, "bin"))
+	for _, exact := range []bool{true, false} {
+		checkAppKind(t, "krita", exact, "appimage: ~/bin/krita\n") // no terminal application
+	}
+}
+
+// What the entries of an application say must survive its conversion to another kind.
+func TestDesktopApps(t *testing.T) {
+	home := fakeMachine(t, map[string]string{"gio": "", "flatpak": "", "tool": ""}, map[string]string{
+		"data/applications/image.desktop":           entry("Name=Image\nName[fr]=Photo\nExec=HOME/image.AppImage %f"),
+		"data/applications/term.desktop":            entry("Name=Term\nExec=tool %u\nTerminal=true"),
+		"data/applications/org.example.Box.desktop": entry("Name=Box\nExec=flatpak run org.example.Box @@u %u @@\nX-Flatpak=org.example.Box"),
+		"system/applications/linked.desktop":        entry("Name=Linked\nExec=tool %f"),
+		"image.AppImage":                            "",
+	})
+	if err := os.Symlink("gone.desktop", filepath.Join(home, "data", "applications", "linked.desktop")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LANGUAGE", "fr:en")
+	got := map[string]bool{}
+	for _, a := range desktopApps(desktopEntries(), anyApp) {
+		got[a.title+" "+a.kind] = a.Each
+	}
+	want := map[string]bool{"Photo appimage": true, "Term cmd": true, "Box flatpak": true, "Linked desktop": false}
+	if !maps.Equal(got, want) {
+		t.Errorf("one run per file = %v, want %v", got, want)
+	}
+}
+
+func TestEscapedNames(t *testing.T) {
+	home := fakeMachine(t, map[string]string{"gio": ""}, nil)
+	const name = "a\x1b]0;x\a"
+	var out bytes.Buffer
+	path := filepath.Join(home, ".config", "ouvrir", "config.yaml")
+	app := App{AppImage: "~/" + name}
+	if err := app.check(); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveApps(path, map[string]App{name: app}, Options{Out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(Options{Out: &out}, false); err != nil {
+		t.Fatal(err)
+	}
+	out.WriteString(app.launch(name, nil, true).String())
+	if s := out.String(); strings.Contains(s, "\a") || strings.Count(s, `a\x1b]0;x\a`) != 5 {
+		t.Errorf("output = %q, want the names escaped", s)
 	}
 }

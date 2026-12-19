@@ -83,12 +83,11 @@ func (a App) launch(name string, files []string, here bool) launch {
 // adds, and why it cannot run, or "".
 func desktopRun(id string, files []string) (argv, env []string, missing string) {
 	p := desktopFile(id)
-	id = strings.TrimSuffix(id, ".desktop")
 	switch {
 	case desktopKey(p, "DBusActivatable") != "true":
 		// gio launch runs it as a file manager does: Exec field codes, Terminal, one run per
 		// file for %f. gtk-launch does the same with GLib's code, without gio or before 2.68.
-		run, m := firstFound([]string{"gio", "launch", p}, []string{"gtk-launch", id})
+		run, m := firstFound([]string{"gio", "launch", p}, []string{"gtk-launch", filepath.Base(p)})
 		if dirs := dataDirs(); run[0] == "gtk-launch" && len(dirs) > 0 {
 			// gtk-launch finds the entry by ID, and GLib keeps the relative XDG entries that
 			// ouvrir drops (see xdgDirs): it gets the directories desktopFile searched.
@@ -102,7 +101,7 @@ func desktopRun(id string, files []string) (argv, env []string, missing string) 
 	default:
 		// gio launch exits before an application D-Bus starts answers, and the bus then
 		// drops the files: gapplication waits for the answer.
-		return slices.Concat([]string{"gapplication", "launch", id}, abs(files)), nil, notFound("gapplication")
+		return slices.Concat([]string{"gapplication", "launch", desktopID(p)}, abs(files)), nil, notFound("gapplication")
 	}
 }
 
@@ -306,13 +305,19 @@ func desktopKey(p, key string) string {
 }
 
 // desktopFile returns the path of the desktop entry id, as XDG_DATA_HOME and XDG_DATA_DIRS
-// rank them, or "" when none exists.
+// rank them, or "" when none exists. An ID may itself end in .desktop, as that of Telegram,
+// org.telegram.desktop: else id is a file name.
 // shortcut: IDs of entries in subdirectories (kde4-foo) are not resolved; add it if needed.
 func desktopFile(id string) string {
-	id = strings.TrimSuffix(id, ".desktop") + ".desktop"
-	for _, d := range dataDirs() {
-		if p := filepath.Join(d, "applications", id); fileExists(p) {
-			return p
+	names := []string{id + ".desktop"}
+	if strings.HasSuffix(id, ".desktop") {
+		names = append(names, id)
+	}
+	for _, n := range names {
+		for _, d := range dataDirs() {
+			if p := filepath.Join(d, "applications", n); fileExists(p) {
+				return p
+			}
 		}
 	}
 	return ""
@@ -439,7 +444,7 @@ func (l launch) String() string {
 	for i, w := range ws {
 		ws[i] = quote(w)
 	}
-	s := l.name + ": " + strings.Join(ws, " ")
+	s := shown(l.name) + ": " + strings.Join(ws, " ")
 	if l.detach {
 		s += " &"
 	}
