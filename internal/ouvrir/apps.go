@@ -121,6 +121,16 @@ func terminals() [][]string {
 		[]string{"konsole", "-e"}, []string{"xfce4-terminal", "-x"}, []string{"mate-terminal", "-x"}, []string{"xterm", "-e"})
 }
 
+// canOpenTerminal reports whether a new terminal can show: one is installed, and there is a
+// display, unlike on a VT or over SSH, where a detached terminal would fail unseen.
+func canOpenTerminal() bool {
+	if os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("DISPLAY") == "" {
+		return false
+	}
+	_, missing := firstFound(terminals()...)
+	return missing == ""
+}
+
 // argvTerminals take the command and its arguments after -e as they are, as xterm does and
 // Debian policy asks of x-terminal-emulator; the Debian wrappers of GNOME, MATE and Xfce
 // turn -e into their own option. terminator, tilix or lxterminal may join them into one

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -63,7 +65,7 @@ func (e *ExitError) Unwrap() error { return e.Err }
 var errCancelled = &ExitError{Code: 130}
 
 // Open opens the files with the default application of their type, or with one picked
-// for each group of files when pick is set.
+// for each group of files when pick is set. The files open all at once, after the last pick.
 func Open(files []string, pick bool, o Options) error {
 	c, err := load()
 	if err != nil {
@@ -74,34 +76,87 @@ func Open(files []string, pick bool, o Options) error {
 	if err != nil {
 		return err
 	}
-	status := 0
+	if pick {
+		groups, err = pickAll(groups, c.pick)
+		if errors.Is(err, huh.ErrUserAborted) {
+			return errCancelled
+		} else if err != nil {
+			return err
+		}
+	}
+	// With stdout redirected, the runs stay here: a new terminal would keep their output.
+	windows := o.Terminal == TerminalAuto && inForeground(os.Stdout.Fd()) && canOpenTerminal()
+	return runAll(c.launchesAtOnce(groups, windows), o)
+}
+
+// pickAll asks for the application of each group, and gathers the files of those that get
+// the same one. Each group returned has one name.
+func pickAll(groups []*group, pick func(names, files []string) (string, error)) ([]*group, error) {
+	var picked []*group
 	for _, g := range groups {
-		name := g.names[0]
-		if pick {
-			if name, err = c.pick(g.names, g.files); errors.Is(err, huh.ErrUserAborted) {
-				return errCancelled
-			} else if err != nil {
-				return err
+		name, err := pick(g.names, g.files)
+		if err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(picked, func(p *group) bool { return p.names[0] == name })
+		if i < 0 {
+			picked = append(picked, &group{names: []string{name}, files: slices.Clone(g.files)})
+			continue
+		}
+		picked[i].files = append(picked[i].files, g.files...)
+	}
+	return picked, nil
+}
+
+// launchesAtOnce returns the runs that open each group with the first of its names, those
+// that ouvrir waits for last.
+// This terminal holds one application at a time: with windows, the first one gets it and
+// the others a new terminal each.
+func (c *Config) launchesAtOnce(groups []*group, windows bool) []launch {
+	var detached, waited []launch
+	for _, g := range groups {
+		app, name := c.Apps[g.names[0]], g.names[0]
+		inWindows := app.launches(name, g.files, false)
+		for i, l := range app.launches(name, g.files, c.here) {
+			switch {
+			case l.detach:
+				detached = append(detached, l)
+			case windows && len(waited) > 0 && !slices.ContainsFunc(g.files, isDescriptor):
+				detached = append(detached, inWindows[i])
+			default:
+				waited = append(waited, l)
 			}
 		}
-		for _, l := range c.Apps[name].launches(name, g.files, c.here) {
-			if o.DryRun {
-				if _, err := fmt.Fprintln(o.Out, l); err != nil {
-					return err
-				}
-				continue
+	}
+	return slices.Concat(detached, waited)
+}
+
+// isDescriptor reports whether file names an open file of this process, as <(cmd) does in a
+// shell: a new terminal, which may be another process tree, cannot open it.
+func isDescriptor(file string) bool {
+	return file == "/dev/stdin" || strings.HasPrefix(file, "/dev/fd/") || strings.HasPrefix(file, "/proc/self/fd/")
+}
+
+// runAll runs the launches in order, or prints them in a dry run.
+func runAll(launches []launch, o Options) error {
+	status := 0
+	for _, l := range launches {
+		if o.DryRun {
+			if _, err := fmt.Fprintln(o.Out, l); err != nil {
+				return err
 			}
-			err := l.run()
-			if err == nil {
-				continue
-			}
-			status = exitStatus(err)
-			if interrupted(err) {
-				return &ExitError{Code: status} // the user quit: the other files do not open, as in a shell loop
-			}
-			if !errors.As(err, new(*exec.ExitError)) {
-				_, _ = fmt.Fprintf(o.Err, "ouvrir: %s: %v\n", shown(name), err) // could not start: the others still open
-			}
+			continue
+		}
+		err := l.run()
+		if err == nil {
+			continue
+		}
+		status = exitStatus(err)
+		if interrupted(err) {
+			return &ExitError{Code: status} // the user quit: the other files do not open, as in a shell loop
+		}
+		if !errors.As(err, new(*exec.ExitError)) {
+			_, _ = fmt.Fprintf(o.Err, "ouvrir: %s: %v\n", shown(l.name), err) // could not start: the others still open
 		}
 	}
 	if status != 0 {

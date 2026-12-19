@@ -25,12 +25,14 @@ rank by file name glob, then MIME type, then MIME glob, then "*"; the file opens
 with the first installed application. xdg-open always comes last: without a
 configuration, every file opens with it.
 
-Files with the same application open together. Terminal applications (cmd,
-shell) run in this terminal, and ouvrir waits for them; outside a terminal, they
-open in a new one. GUI applications (gui,
-flatpak, appimage, desktop) are detached: the prompt comes back at once, and
-their output is dropped. A missing file only gets a warning, so an editor can
-create it.
+All the files open at once, those with the same application together. GUI
+applications (gui, flatpak, appimage, desktop) are detached: the prompt comes
+back at once, and their output is dropped. This terminal holds one terminal
+application (cmd, shell), and ouvrir waits for it: the others open in a new
+terminal each. Outside a terminal, they all do. With --terminal here, with stdout
+redirected, or when no new terminal can open, they run here one after the other.
+A new terminal closes when its application exits.
+A missing file only gets a warning, so an editor can create it.
 
 A file named like a command opens with its path, or after --.
 
@@ -39,8 +41,8 @@ Exit status:
   1      a configuration error, or an application that could not start
   2      a usage error
   130    the pick or the confirmation was cancelled
-  128+N  a terminal application was killed by signal N; after ctrl+c, the
-         remaining files do not open
+  128+N  a terminal application was killed by signal N; after ctrl+c, those
+         still to run in this terminal do not open
   N      the exit status of a terminal application that failed`,
 		Example: `  ouvrir notes.md              open with the default application
   ouvrir notes.md img.png      each with its own, together when it is the same

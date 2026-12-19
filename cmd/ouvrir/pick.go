@@ -16,6 +16,8 @@ func newPickCmd() *cobra.Command {
 their type: the default first, each with its kind and command. Files that offer
 the same list share one pick; others get one pick each.
 
+After the last pick, all the files open at once, as with ouvrir FILE...
+
 The list draws on the terminal (/dev/tty), so stdin or stdout can be redirected.
 
 Keys:
