@@ -100,7 +100,7 @@ func Open(files []string, pick bool, o Options) error {
 				return &ExitError{Code: status} // the user quit: the other files do not open, as in a shell loop
 			}
 			if !errors.As(err, new(*exec.ExitError)) {
-				_, _ = fmt.Fprintf(o.Err, "ouvrir: %s: %v\n", name, err) // could not start: the others still open
+				_, _ = fmt.Fprintf(o.Err, "ouvrir: %s: %v\n", shown(name), err) // could not start: the others still open
 			}
 		}
 	}

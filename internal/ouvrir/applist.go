@@ -91,7 +91,7 @@ func (l appList) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	l.filter, cmd = l.filter.Update(msg)
-	return l, cmd
+	return l.filtered(), cmd // a paste changes the filter too
 }
 
 // press handles a key: those of both modes first, then those of the filter, or the list.

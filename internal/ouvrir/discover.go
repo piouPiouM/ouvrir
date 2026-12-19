@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/rkoesters/xdg/desktop"
 	"github.com/rkoesters/xdg/keyfile"
 )
 
@@ -25,6 +24,7 @@ type foundApp struct {
 	visible    bool   // in the menus
 	opensFiles bool   // its command takes files
 	configured bool   // the configuration has it
+	program    string // the path of what its command runs, when it adds no arguments
 }
 
 // desktopEntries returns the paths of the desktop entries, the first of each ID. They come
@@ -36,9 +36,11 @@ func desktopEntries() []string {
 		dir := filepath.Join(d, "applications")
 		files, _ := os.ReadDir(dir) // a missing directory has none
 		for _, f := range files {
-			if n := f.Name(); strings.HasSuffix(n, ".desktop") && !seen[n] {
+			n := f.Name()
+			p := filepath.Join(dir, n)
+			if strings.HasSuffix(n, ".desktop") && !seen[n] && fileExists(p) { // a broken link hides no other
 				seen[n] = true
-				paths = append(paths, filepath.Join(dir, n))
+				paths = append(paths, p)
 			}
 		}
 	}
@@ -53,9 +55,21 @@ func desktopID(p string) string {
 // desktopApps returns the application of each of the desktop entries paths that can run
 // here and whose ID and Name keep accepts: finding whether one can run costs more than reading it.
 func desktopApps(paths []string, keep func(id, title string) bool) []foundApp {
-	locale := keyfile.DefaultLocale() // here, not in desktop.New: its first call is not safe in parallel
+	locale := menuLocale()
 	found := mapParallel(paths, func(p string) foundApp { return desktopApp(p, locale, keep) })
 	return slices.DeleteFunc(found, func(a foundApp) bool { return a.kind == "" })
+}
+
+// menuLocale returns the language of the menus. keyfile.DefaultLocale reads LANGUAGE, a list
+// such as fr:en, as one language.
+// shortcut: the first language only; try the others if entries lack it often.
+func menuLocale() keyfile.Locale {
+	first, _, _ := strings.Cut(cmp.Or(os.Getenv("LANGUAGE"), os.Getenv("LC_ALL"), os.Getenv("LC_MESSAGES"), os.Getenv("LANG")), ":")
+	l, err := keyfile.ParseLocale(first)
+	if err != nil {
+		return keyfile.Locale{} // the names without translation
+	}
+	return l
 }
 
 // desktopApp returns the application of the desktop entry at path p, or the zero value when
@@ -66,40 +80,66 @@ func desktopApp(p string, locale keyfile.Locale, keep func(id, title string) boo
 		return foundApp{}
 	}
 	defer func() { _ = f.Close() }() // read-only: a close error loses nothing
-	e, err := desktop.NewWithLocale(f, locale)
-	if err != nil || e.Type != desktop.Application || e.Hidden || !keep(desktopID(p), e.Name) || e.TryExec != "" && notFound(e.TryExec) != "" {
+	e, err := keyfile.New(f)
+	if err != nil {
 		return foundApp{}
 	}
-	id := desktopID(p)
-	opensFiles := slices.ContainsFunc(fileCodes, func(c string) bool { return strings.Contains(e.Exec, c) }) ||
-		e.DBusActivatable && len(e.MimeType) > 0
-	a := foundApp{name: id, id: id, title: e.Name, visible: !e.NoDisplay, opensFiles: opensFiles, App: App{Desktop: id}}
-	if env, argv, ok := parseExec(e.Exec); ok {
-		program, err := exec.LookPath(argv[0])
-		switch {
-		case err != nil:
-			if !e.DBusActivatable {
-				return foundApp{}
-			}
-		case filepath.IsAbs(program) && isAppImage(program):
-			a.App = App{AppImage: shortenHome(program), Args: argv[1:], Env: env}
-		case e.Terminal:
-			a.App = App{Cmd: argv[0], Args: argv[1:], Env: env}
-		}
+	// Only the keys in use, as the menus do: desktop.New rejects the entry for any other that is invalid.
+	const group = "Desktop Entry"
+	on := func(key string) bool {
+		b, err := e.Bool(group, key)
+		return err == nil && b
 	}
+	id, dbus := desktopID(p), on("DBusActivatable")
+	title, titleErr := e.LocaleStringWithLocale(group, "Name", locale)
+	line, lineErr := e.String(group, "Exec")
+	tryExec, tryErr := e.String(group, "TryExec")
+	if titleErr != nil || lineErr != nil || tryErr != nil || title == "" || e.Value(group, "Type") != "Application" ||
+		on("Hidden") || !keep(id, title) || tryExec != "" && notFound(tryExec) != "" {
+		return foundApp{}
+	}
+	opensFiles := slices.ContainsFunc(fileCodes, func(c string) bool { return strings.Contains(line, c) }) ||
+		dbus && e.Value(group, "MimeType") != ""
+	each := strings.Contains(line, "%f") || strings.Contains(line, "%u") // one file per run
+	a := foundApp{name: id, id: id, title: title, visible: !on("NoDisplay"), opensFiles: opensFiles, App: App{Desktop: id}}
 	// Flatpak exports the entry: the app is installed, no need for the slow flatpak list. An
 	// entry with another ID is one more command of the same flatpak: it stays a desktop one.
 	if desktopKey(p, "X-Flatpak") == id {
-		a.App = App{Flatpak: id}
+		a.App = App{Flatpak: id, Each: each}
 		if a.check() != nil || notFound("flatpak") != "" {
 			return foundApp{}
 		}
 		return a
 	}
+	if env, argv, ok := parseExec(line); ok {
+		program, err := exec.LookPath(argv[0])
+		if len(argv) == 1 {
+			a.program = program
+		}
+		switch {
+		case err != nil:
+			if !dbus {
+				return foundApp{}
+			}
+		case filepath.IsAbs(program) && isAppImage(program):
+			a.App = App{AppImage: shortenHome(program), Args: argv[1:], Env: env, Each: each}
+		case on("Terminal"):
+			a.App = App{Cmd: argv[0], Args: argv[1:], Env: env, Each: each}
+		}
+	} else if !dbus && !mayRun(line) {
+		return foundApp{}
+	}
 	if a.check() != nil || !a.installed(true) {
 		return foundApp{}
 	}
 	return a
+}
+
+// mayRun reports whether the program of an Exec line is found. One with a quoted space or an
+// escape, which parseExec does not read either, has the benefit of the doubt.
+func mayRun(line string) bool {
+	words := strings.Fields(line)
+	return len(words) > 0 && (strings.ContainsAny(words[0], "\"\\") || notFound(words[0]) == "")
 }
 
 // fileCodes are the field codes of an Exec line that stand for the files.
@@ -295,7 +335,10 @@ func lastPart(id string) string {
 
 // onPath returns the terminal application of the program name, if it is on PATH.
 func onPath(name string) (foundApp, bool) {
-	if strings.ContainsAny(name, "/ \t") || notFound(name) != "" {
+	if strings.ContainsAny(name, "/ \t") {
+		return foundApp{}, false
+	}
+	if p, err := exec.LookPath(name); err != nil || isAppImage(p) { // appImages finds these
 		return foundApp{}, false
 	}
 	a := foundApp{name: name, id: name, title: name, App: App{Cmd: name}}
@@ -340,11 +383,12 @@ var genericParts = []string{
 
 // shortID returns the last part of a desktop ID that is not generic, version aside (gtk3):
 // Maps for org.gnome.Maps, vpn for proton.vpn.app.gtk. The first part, a domain such as
-// org, never counts: without another, it returns the whole ID.
+// org, never counts: without another, it returns the whole ID. Nor does one that starts
+// with a digit, part of a version: libreoffice24.8-writer stays whole.
 func shortID(id string) string {
 	parts := strings.Split(id, ".")
 	for _, p := range slices.Backward(parts[1:]) {
-		if p != "" && !slices.Contains(genericParts, strings.TrimRight(strings.ToLower(p), "0123456789")) {
+		if p != "" && (p[0] < '0' || p[0] > '9') && !slices.Contains(genericParts, strings.TrimRight(strings.ToLower(p), "0123456789")) {
 			return p
 		}
 	}
@@ -379,12 +423,22 @@ func (c *Config) scan() []foundApp {
 	for _, n := range slices.Sorted(maps.Keys(c.Apps)) {
 		a := c.Apps[n]
 		keys := [][2]string{a.key()}
-		if a.kind == "desktop" { // its entry may run a flatpak or an AppImage
-			id := strings.TrimSuffix(a.value, ".desktop")
-			for _, e := range entries {
-				if e.id == id {
-					keys = append(keys, e.key())
-				}
+		var same func(e foundApp) bool
+		switch a.kind {
+		case "desktop": // its entry may run a flatpak or an AppImage
+			id := desktopID(desktopFile(a.value))
+			same = func(e foundApp) bool { return e.id == id }
+		case "gui", "cmd": // its entry may run the same program
+			program, err := exec.LookPath(words(a.value)[0])
+			same = func(e foundApp) bool {
+				return err == nil && e.program == program && (a.kind == "cmd") == (e.kind == "cmd")
+			}
+		default:
+			same = func(foundApp) bool { return false }
+		}
+		for _, e := range entries {
+			if same(e) {
+				keys = append(keys, e.key())
 			}
 		}
 		for _, k := range keys {

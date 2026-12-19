@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -48,8 +47,9 @@ func Mime(files []string, o Options) error {
 // exact, of the one called name, to copy into the configuration. Several get their name in
 // a comment. It reports the options their desktop entries add.
 func AppKind(name string, exact bool, o Options) error {
-	name = strings.TrimSpace(strings.TrimSuffix(name, ".desktop"))
-	if name == "" {
+	name = strings.TrimSpace(name)
+	short := appImageName(strings.TrimSuffix(name, ".desktop")) // when name is a file name
+	if short == "" {
 		return errors.New("the name of the application is empty")
 	}
 	find := search
@@ -57,6 +57,9 @@ func AppKind(name string, exact bool, o Options) error {
 		find = lookup
 	}
 	apps := find(name)
+	if len(apps) == 0 && short != name {
+		apps = find(short)
+	}
 	if len(apps) == 0 {
 		return fmt.Errorf("no application %s: no desktop entry, program on PATH or AppImage has this name", shown(name))
 	}
@@ -81,7 +84,7 @@ func AppKind(name string, exact bool, o Options) error {
 		if _, err := fmt.Fprintln(o.Out, line); err != nil {
 			return err
 		}
-		if len(a.Args) == 0 && len(a.Env) == 0 {
+		if len(a.Args) == 0 && len(a.Env) == 0 && !a.Each {
 			continue
 		}
 		full, err := marshalApps(map[string]App{a.name: a.App}, 2)
@@ -123,9 +126,6 @@ func Scan(o Options) error {
 
 // saveApps adds apps to the configuration file at path, created if needed.
 func saveApps(path string, apps map[string]App, o Options) error {
-	if p, err := filepath.EvalSymlinks(path); err == nil {
-		path = p // writeConfig would replace a link to a dotfiles repository by a file
-	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		data = []byte(modeline() + "\n")
@@ -140,7 +140,11 @@ func saveApps(path string, apps map[string]App, o Options) error {
 	if err != nil {
 		return err
 	}
-	msg := fmt.Sprintf("Added to %s: %s\n", path, strings.Join(slices.Sorted(maps.Keys(apps)), ", "))
+	keys := slices.Sorted(maps.Keys(apps))
+	for i, k := range keys {
+		keys[i] = shown(k) // it may come from a file name
+	}
+	msg := fmt.Sprintf("Added to %s: %s\n", path, strings.Join(keys, ", "))
 	if backup != "" {
 		msg += fmt.Sprintf("The previous file is %s\n", backup)
 	}
