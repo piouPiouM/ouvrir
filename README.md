@@ -115,14 +115,21 @@ Then set up the [shell completion](#shell-completion).
 ## Usage
 
 `ouvrir` opens each file with the first installed application of its type. Files with the
-same application open together; the others open with their own application, in the order
-of the files.
+same application open together; the others open with their own application.
 
-Terminal applications run in the terminal where you call `ouvrir`. Called from outside a
-terminal (a keybinding, a file manager), `ouvrir` opens a new terminal for them. GUI
-applications are detached. `ouvrir` counts as called from a terminal only when it runs in
-the foreground of that terminal, so a compositor keybinding started from a VT login gets a
-new terminal too. `--terminal here` or `--terminal new` forces either.
+All the files open at once. GUI applications are detached. The terminal where you call
+`ouvrir` holds one terminal application: the others open in a new terminal each. With
+`--terminal here`, with stdout redirected, or when no new terminal can open (none
+installed, or no display, as over SSH), they run in the current terminal one after the
+other.
+
+A new terminal closes when its application exits. For a command that prints and exits, add
+a pager to read its output: `unzip -l %f | less`.
+
+Called from outside a terminal (a keybinding, a file manager), `ouvrir` opens a new
+terminal for every terminal application. `ouvrir` counts as called from a terminal only
+when it runs in the foreground of that terminal, so a compositor keybinding started from a
+VT login gets a new terminal too. `--terminal here` or `--terminal new` forces either.
 
 `ouvrir` opens files, not URLs.
 
@@ -136,8 +143,8 @@ new terminal too. `--terminal here` or `--terminal new` forces either.
 type of the files, the default first, with their kind and command.
 
 With several files, those that offer the same applications, such as two PNG images, share
-one pick. Files that offer a different list get a pick of their own. Each pick opens its
-files before the next one shows, so cancelling a later pick leaves the earlier files open:
+one pick. Files that offer a different list get a pick of their own. Nothing opens before
+the last pick, so cancelling any pick opens no file. All the files then open at once:
 
 ```sh
 ouvrir pick notes.md a.png b.png   # a pick for notes.md, then one for both images
@@ -387,7 +394,7 @@ Some tools are left out on purpose, because they can run a file instead of openi
 - 130: the pick, the `info scan` list or the `init` confirmation was cancelled.
 - 128+N: a terminal application killed by signal N (130 for `ctrl+c`). `ouvrir` waits
   for it: `ctrl+c` goes to the application, which decides whether to quit. If it quits,
-  the remaining files do not open.
+  those still to run in this terminal do not open.
 
 > [!NOTE]
 > Detached applications are not waited for: their errors do not reach `ouvrir`. A

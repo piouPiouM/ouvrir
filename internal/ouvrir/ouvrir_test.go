@@ -500,6 +500,136 @@ func TestMapParallel(t *testing.T) {
 	}
 }
 
+func TestPickAll(t *testing.T) {
+	groups := []*group{
+		{names: []string{"a", "b"}, files: []string{"1"}},
+		{names: []string{"c"}, files: []string{"2"}},
+		{names: []string{"b"}, files: []string{"3"}},
+	}
+	last := func(names, _ []string) (string, error) { return names[len(names)-1], nil }
+	picked, err := pickAll(groups, last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(picked) != 2 || !slices.Equal(picked[0].files, []string{"1", "3"}) || !slices.Equal(picked[1].files, []string{"2"}) {
+		t.Errorf("pickAll() = %v, want 1 and 3 together, then 2", picked)
+	}
+}
+
+// TestLaunchesAtOnce checks that no run waits for an application to close, when a new
+// terminal can open.
+func TestLaunchesAtOnce(t *testing.T) {
+	dir := fakePath(t, map[string]string{"konsole": ""})
+	t.Chdir(dir)
+	t.Setenv("TERMINAL", "")
+	c := mustParse(t, `
+apps:
+  nvim: nvim
+  list: { shell: less %f }
+  view: { gui: view }
+`)
+	c.here = true
+	picked := []*group{
+		{names: []string{"nvim"}, files: []string{"a.md"}},
+		{names: []string{"list"}, files: []string{"b.zip"}},
+		{names: []string{"view"}, files: []string{"c.png"}},
+	}
+	for windows, want := range map[bool][]string{
+		true: {
+			"list: konsole -e sh -c 'less \"$1\"' list " + dir + "/b.zip &",
+			"view: view " + dir + "/c.png &",
+			"nvim: nvim a.md",
+		},
+		false: {
+			"view: view " + dir + "/c.png &",
+			"nvim: nvim a.md",
+			"list: sh -c 'less \"$1\"' list b.zip",
+		},
+	} {
+		var got []string
+		for _, l := range c.launchesAtOnce(picked, windows) {
+			got = append(got, l.String())
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("launchesAtOnce(windows=%v) =\n%s\nwant\n%s", windows, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}
+
+// TestDescriptorsStayHere checks that the files of <(cmd), which only this process tree can
+// open, never go to a new terminal.
+func TestDescriptorsStayHere(t *testing.T) {
+	fakePath(t, map[string]string{"xterm": ""})
+	t.Setenv("TERMINAL", "")
+	c := mustParse(t, "apps: { one: one, two: two }")
+	c.here = true
+	for _, file := range []string{"/dev/fd/62", "/proc/self/fd/12", "/dev/stdin"} {
+		for _, l := range c.launchesAtOnce([]*group{
+			{names: []string{"one"}, files: []string{"a.md"}},
+			{names: []string{"two"}, files: []string{file}},
+		}, true) {
+			if l.detach {
+				t.Errorf("%s opens in a new terminal: %s", file, l)
+			}
+		}
+	}
+}
+
+// TestRedirectedStdout checks that all the output of terminal applications reaches a
+// redirected stdout, even when a new terminal can open.
+func TestRedirectedStdout(t *testing.T) {
+	pinTerminal(t, true)
+	dir := fakePath(t, map[string]string{"xterm": "", "one": `echo "one $1"`, "two": `echo "two $1"`})
+	t.Chdir(dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("TERMINAL", "")
+	t.Setenv("DISPLAY", ":0")
+	if err := os.Mkdir("ouvrir", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	config := `apps: { one: one, two: two }
+rules:
+  - { match: [.a], with: [one] }
+  - { match: [.b], with: [two] }
+`
+	if err := os.WriteFile("ouvrir/config.yaml", []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.Create("out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stdout
+	os.Stdout = out
+	t.Cleanup(func() { os.Stdout = saved; _ = out.Close() })
+	if err := Open([]string{"1.a", "2.b"}, false, Options{Out: io.Discard, Err: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readFile(t, "out"), "one 1.a\ntwo 2.b\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+}
+
+func TestCanOpenTerminal(t *testing.T) {
+	t.Setenv("TERMINAL", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	for _, tt := range []struct {
+		display string
+		tools   map[string]string
+		want    bool
+	}{
+		{":0", map[string]string{"xterm": ""}, true},
+		{"", map[string]string{"xterm": ""}, false},
+		{":0", nil, false},
+	} {
+		t.Setenv("DISPLAY", tt.display)
+		fakePath(t, tt.tools)
+		if got := canOpenTerminal(); got != tt.want {
+			t.Errorf("canOpenTerminal() with display %q and %v = %v", tt.display, tt.tools, got)
+		}
+	}
+}
+
 // TestInterrupt checks that an application killed by ctrl+c stops the other runs, and
 // that ouvrir exits as a shell would.
 func TestInterrupt(t *testing.T) {
@@ -519,7 +649,7 @@ rules:
 		t.Fatal(err)
 	}
 	var exit *ExitError
-	if err := Open([]string{"a.txt", "b.txt"}, false, Options{Out: io.Discard, Err: io.Discard}); !errors.As(err, &exit) || exit.Code != 130 {
+	if err := Open([]string{"a.txt", "b.txt"}, false, Options{Out: io.Discard, Err: io.Discard, Terminal: TerminalHere}); !errors.As(err, &exit) || exit.Code != 130 {
 		t.Errorf("Open() = %v, want exit status 130", err)
 	}
 	log, err := os.ReadFile("log")
