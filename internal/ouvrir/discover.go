@@ -72,6 +72,25 @@ func menuLocale() keyfile.Locale {
 	return l
 }
 
+// desktopTitle returns the Name of the desktop entry at path p, as the menus show it, or ""
+// when it has none.
+func desktopTitle(p string, locale keyfile.Locale) string {
+	f, err := os.Open(p)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }() // read-only: a close error loses nothing
+	e, err := keyfile.New(f)
+	if err != nil {
+		return ""
+	}
+	title, err := e.LocaleStringWithLocale("Desktop Entry", "Name", locale)
+	if err != nil {
+		return ""
+	}
+	return title
+}
+
 // desktopApp returns the application of the desktop entry at path p, or the zero value when
 // the entry is invalid, deleted, not an application, not one to keep, or cannot run here.
 func desktopApp(p string, locale keyfile.Locale, keep func(id, title string) bool) foundApp {
