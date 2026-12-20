@@ -120,10 +120,10 @@ func run() error {
     %s
   </svg>
 
-  <!-- Typography Lockup: the title x offsets the side bearing of its first glyph at 68px, so both lines start on the same ink edge -->
+  <!-- Typography Lockup: the title x goes past the side bearing of its first glyph at 68px, so its round edge looks aligned with the subtitle; y centers both lines on the icon -->
 
-  <g transform="translate(%.0f, 104)">
-    <text x="-3.6" class="brand-title">%s</text>
+  <g transform="translate(%.0f, 102.88)">
+    <text x="-5.97" class="brand-title">%s</text>
     <text y="28" class="brand-sub">%s</text>
   </g>
 </svg>`,
