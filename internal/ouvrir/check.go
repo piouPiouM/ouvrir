@@ -126,14 +126,14 @@ var (
 func writeRows(b *strings.Builder, rows []row, verbose bool) {
 	width, kindWidth := 0, 0
 	for _, r := range rows {
-		width, kindWidth = max(width, len(r.name)), max(kindWidth, len(r.kind))
+		width, kindWidth = max(width, lipgloss.Width(r.name)), max(kindWidth, len(r.kind))
 	}
 	for _, r := range rows {
 		mark, name, kind, value := styleOK.Render("✓"), styleName, styleKind, lipgloss.NewStyle()
 		if r.missing != "" {
 			mark, name, kind, value = styleKO.Render("✗"), styleFaint, styleFaint, styleFaint
 		}
-		b.WriteString(mark + " " + name.Render(fmt.Sprintf("%-*s", width, r.name)))
+		b.WriteString(mark + " " + name.Render(pad(r.name, width)))
 		if kindWidth > 0 { // tools have no kind
 			b.WriteString("  " + kind.Render(fmt.Sprintf("%-*s", kindWidth, r.kind)))
 		}
