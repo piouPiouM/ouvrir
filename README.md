@@ -29,6 +29,32 @@ ouvrir completion zsh          # shell completion script: see Shell completion
 ouvrir --version               # the release, or a pseudo-version for a development build
 ```
 
+## Gallery
+
+`ouvrir pick` lists the applications of a type, the default one first:
+
+![The picker: four applications that open image.png, the first one highlighted](./assets/screenshots/ouvrir-pick.webp)
+
+`ouvrir init` writes the configuration from the system defaults:
+
+![The confirmation of init, with the number of file types and applications to write](./assets/screenshots/ouvrir-init.webp)
+
+`ouvrir check` shows whether each application of the configuration is installed:
+
+![The output of check: one line per application, with its state, name, kind and ID](./assets/screenshots/ouvrir-check.webp)
+
+`ouvrir info scan` adds installed applications to the configuration:
+
+![The list of installed applications, with their names and kinds](./assets/screenshots/ouvrir-info-scan.webp)
+
+Press `i` to show the application IDs:
+
+![The same list, with a column of application IDs](./assets/screenshots/ouvrir-info-scan-app-id.webp)
+
+Press `a` to also list the applications that take no file:
+
+![The list of all the applications, some marked "takes no file"](./assets/screenshots/ouvrir-info-scan-all.webp)
+
 ## Installation
 
 Linux only. `ouvrir` needs a tool for MIME types, the first found of `gio` (GLib),
