@@ -18,13 +18,13 @@ import (
 func (c *Config) pick(names, files []string) (string, error) {
 	width, kindWidth := 0, 0
 	for _, n := range names {
-		width = max(width, len(shown(n)))
+		width = max(width, lipgloss.Width(shown(n)))
 		kindWidth = max(kindWidth, len(c.Apps[n].kind))
 	}
 	options := make([]huh.Option[string], len(names))
 	for i, n := range names {
 		a := c.Apps[n]
-		options[i] = huh.NewOption(fmt.Sprintf("%-*s  %-*s · %s", width, shown(n), kindWidth, a.kind, shown(a.value)), n)
+		options[i] = huh.NewOption(fmt.Sprintf("%s  %-*s · %s", pad(shown(n), width), kindWidth, a.kind, shown(a.value)), n)
 	}
 	choice := names[0]
 	selection := huh.NewSelect[string]().

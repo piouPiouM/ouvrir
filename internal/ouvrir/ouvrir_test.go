@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/lipgloss/v2"
 	"golang.org/x/sys/unix"
 )
 
@@ -734,5 +735,17 @@ func TestInit(t *testing.T) {
 	}
 	if old, err := os.ReadFile(backups[0]); err != nil || string(old) != "apps: {}\n" {
 		t.Errorf("first backup = %q, %v, want the hand-written file", old, err)
+	}
+}
+
+func TestWriteRowsAligned(t *testing.T) {
+	var b strings.Builder
+	writeRows(&b, []row{{name: "foot", kind: "cmd"}, {name: "Visionneur d’images", kind: "gui"}, {name: "画像ビューア", kind: "desktop"}}, false)
+	for line := range strings.Lines(b.String()) {
+		before, _, _ := strings.Cut(line, "·")
+		// The mark, the widest name and kind, and the spaces between them.
+		if got, want := lipgloss.Width(before), 2+19+2+7+1; got != want {
+			t.Errorf("the value of %q starts at column %d, want %d", line, got, want)
+		}
 	}
 }
