@@ -1,0 +1,48 @@
+# Checks the code of each pull request. Dependabot updates the actions, not the tool
+# versions written here.
+name: ci
+
+on:
+  pull_request:
+    # Remove this filter before making the check required: a skipped workflow blocks the merge.
+    paths-ignore: ["**.md", "assets/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# One job: each job would set up Go and compile again. `!cancelled()` reports every failure
+# in one run.
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # GoReleaser and Go's version stamp need the tags
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # The cache is safe here: the binaries of this job are never published.
+          go-version-file: go.mod # zizmor: ignore[cache-poisoning]
+      - run: go mod tidy -diff
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        if: ${{ !cancelled() }}
+        with:
+          version: v2.16.0
+      - run: make test
+        if: ${{ !cancelled() }}
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        if: ${{ !cancelled() }}
+        with:
+          version: "~> v2"
+          args: check
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        if: ${{ !cancelled() }}
+        with:
+          version: "~> v2"
+          args: build --snapshot --clean

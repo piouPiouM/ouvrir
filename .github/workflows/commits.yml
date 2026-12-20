@@ -1,0 +1,37 @@
+# release-please reads the version and the changelog from the commits on main. A squash
+# merge takes the title of the pull request, a rebase merge keeps each commit: check both.
+name: commits
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conventional:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the title and the commits
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pattern='^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([^()]+\))?!?: [^ ]'
+          subjects=$(git log --no-merges --format=%s "$BASE..$HEAD")
+          if invalid=$(printf '%s\n' "$TITLE" "$subjects" | grep -vE "$pattern"); then
+            echo "Not Conventional Commits (type(scope): description):"
+            printf '%s\n' "$invalid"
+            exit 1
+          fi
