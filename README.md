@@ -107,7 +107,7 @@ From a clone: `make install`.
 
    ```console
    $ ouvrir -n photo.jpg
-   org.gnome.Loupe: gapplication launch org.gnome.Loupe /home/you/photo.jpg &
+   Image Viewer: gapplication launch org.gnome.Loupe /home/you/photo.jpg &
    ```
 
 Then set up the [shell completion](#shell-completion).
@@ -283,10 +283,13 @@ select to `apps`. Those already there are tagged `in config`. Then name the new 
 
 `ouvrir init` writes the configuration from the default applications of the system:
 the `mimeapps.list` files that `xdg-mime default` and file managers write, desktop
-specific ones first. Each installed desktop entry becomes a `desktop` application, and
-each list of applications a rule with the MIME types that use it, defaults then added
-associations. URL schemes (`x-scheme-handler/*`) and volume types (`x-content/*`) are
-left out.
+specific ones first. Each installed desktop entry becomes a `desktop` application, under
+its name in the menus, and each list of applications a rule with the MIME types that use
+it, defaults then added associations. Applications with the same name get their desktop ID
+after it, as in `Text Editor (org.gnome.TextEditor)`. Each also gets a lowercase `alias`,
+which the rules use: its name when it is one word (`firefox`), else the last part of its
+desktop ID (`loupe` for `org.gnome.Loupe`), or the whole ID when two would share it. URL
+schemes (`x-scheme-handler/*`) and volume types (`x-content/*`) are left out.
 
 ```sh
 ouvrir init -n | less        # preview the configuration

@@ -674,13 +674,14 @@ func TestInit(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", data)
 	t.Setenv("XDG_DATA_DIRS", filepath.Join(dir, "none"))
 	t.Setenv("XDG_CURRENT_DESKTOP", "Test")
+	t.Setenv("LANGUAGE", "fr")
 	files := map[string]string{
 		"cfg/test-mimeapps.list": "[Default Applications]\ntext/markdown=editor.desktop\n",
 		"cfg/mimeapps.list": "# comment\n[Default Applications]\ntext/markdown=viewer.desktop\n" +
 			"application/pdf=gone.desktop;viewer.desktop;\nx-scheme-handler/http=viewer.desktop\n" +
 			"[Added Associations]\napplication/pdf=editor.desktop;viewer.desktop;dropped.desktop\n" +
 			"[Removed Associations]\napplication/pdf=dropped.desktop;\n",
-		"data/applications/editor.desktop":  "",
+		"data/applications/editor.desktop":  "[Desktop Entry]\nName=Text Editor\nName[fr]=Éditeur\n",
 		"data/applications/viewer.desktop":  "",
 		"data/applications/dropped.desktop": "",
 		"cfg/ouvrir/config.yaml":            "apps: {}\n",
@@ -719,8 +720,8 @@ func TestInit(t *testing.T) {
 	}
 	all := func(string) bool { return true }
 	for _, tt := range []struct{ mime, base, want string }{
-		{"text/markdown", "a.md", "editor viewer xdg-open"},
-		{"application/pdf", "a.pdf", "viewer editor xdg-open"},
+		{"text/markdown", "a.md", "Éditeur viewer xdg-open"},
+		{"application/pdf", "a.pdf", "viewer Éditeur xdg-open"},
 		{"x-scheme-handler/http", "", "xdg-open"},
 	} {
 		if got := strings.Join(c.candidates(tt.mime, tt.base, all), " "); got != tt.want {

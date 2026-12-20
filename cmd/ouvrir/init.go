@@ -16,9 +16,11 @@ func newInitCmd() *cobra.Command {
 xdg-mime default and file managers record them in the mimeapps.list files,
 desktop-specific ones first.
 
-Each installed desktop entry becomes a desktop application, and each list of
-applications a rule with the MIME types that use it: the defaults first, then
-the added associations. URL schemes and volume types are left out.
+Each installed desktop entry becomes a desktop application, under its name in
+the menus, and each list of applications a rule with the MIME types that use it:
+the defaults first, then the added associations. Rules use the alias of each
+application: its name when it is one word, else the last part of its desktop ID,
+in lowercase. URL schemes and volume types are left out.
 
 init replaces the configuration, hand-written applications included: the
 current file is kept next to it as config.yaml.<date>.bak. It asks first, on the
