@@ -406,8 +406,7 @@ func (c *Config) keyed(apps []foundApp) map[string]App {
 	out := map[string]App{}
 	for _, a := range apps {
 		key := short(a)
-		_, taken := c.Apps[key]
-		if taken || slices.ContainsFunc(apps, func(o foundApp) bool { return o.name != a.name && (o.name == key || short(o) == key) }) {
+		if c.named(key) || slices.ContainsFunc(apps, func(o foundApp) bool { return o.name != a.name && (o.name == key || short(o) == key) }) {
 			key = a.name
 		}
 		out[key] = a.App
@@ -447,10 +446,7 @@ func (c *Config) scan() []foundApp {
 			}
 		}
 	}
-	taken := map[string]bool{}
-	for n := range c.Apps {
-		taken[n] = true
-	}
+	taken := map[string]bool{} // by the new ones
 	// Two entries may run one application: the one that takes files, and shows, wins.
 	rank := func(a foundApp) int {
 		switch {
@@ -471,7 +467,7 @@ func (c *Config) scan() []foundApp {
 			if !a.visible {
 				continue
 			}
-			for taken[a.name] {
+			for taken[a.name] || c.named(a.name) {
 				a.name += "-" + a.kind
 			}
 			taken[a.name] = true

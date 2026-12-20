@@ -199,9 +199,9 @@ func TestShortID(t *testing.T) {
 }
 
 func TestKeyed(t *testing.T) {
-	c := mustParse(t, "apps: { Maps: maps }")
+	c := mustParse(t, "apps: { Maps: maps, Web Browser: { cmd: web, alias: Epiphany } }")
 	var apps []foundApp
-	for _, id := range []string{"org.gnome.Maps", "org.gnome.Boxes", "org.gnome.Files", "org.kde.Files", "org.example.vim", "vim", "plain"} {
+	for _, id := range []string{"org.gnome.Maps", "org.gnome.Boxes", "org.gnome.Epiphany", "org.gnome.Files", "org.kde.Files", "org.example.vim", "vim", "plain"} {
 		apps = append(apps, foundApp{id: id, name: id, App: App{Desktop: id}})
 	}
 	apps = append(apps, foundApp{id: "~/Krita-5.2.AppImage", name: "Krita-5.2", App: App{AppImage: "~/Krita-5.2.AppImage"}})
@@ -210,14 +210,15 @@ func TestKeyed(t *testing.T) {
 		got[key] = a.Desktop + a.AppImage
 	}
 	want := map[string]string{
-		"org.gnome.Maps":  "org.gnome.Maps", // Maps is in the configuration
-		"Boxes":           "org.gnome.Boxes",
-		"org.gnome.Files": "org.gnome.Files", // two new Files
-		"org.kde.Files":   "org.kde.Files",
-		"org.example.vim": "org.example.vim",
-		"vim":             "vim",
-		"plain":           "plain",
-		"Krita-5.2":       "~/Krita-5.2.AppImage",
+		"org.gnome.Maps":     "org.gnome.Maps", // Maps is in the configuration
+		"Boxes":              "org.gnome.Boxes",
+		"org.gnome.Epiphany": "org.gnome.Epiphany", // Epiphany is an alias in the configuration
+		"org.gnome.Files":    "org.gnome.Files",    // two new Files
+		"org.kde.Files":      "org.kde.Files",
+		"org.example.vim":    "org.example.vim",
+		"vim":                "vim",
+		"plain":              "plain",
+		"Krita-5.2":          "~/Krita-5.2.AppImage",
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("keyed() = %v, want %v", got, want)

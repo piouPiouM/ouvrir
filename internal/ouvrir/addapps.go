@@ -14,7 +14,7 @@ import (
 // MarshalYAML writes a as people do: a plain string for a terminal command, else the keys
 // in use, the kind first.
 func (a App) MarshalYAML() (any, error) {
-	if a.kind == "cmd" && len(a.Args) == 0 && len(a.Env) == 0 && !a.Each {
+	if a.kind == "cmd" && len(a.Args) == 0 && len(a.Env) == 0 && !a.Each && a.Alias == "" {
 		return a.value, nil
 	}
 	n := &yaml.Node{}
@@ -23,7 +23,9 @@ func (a App) MarshalYAML() (any, error) {
 		Args []string          `yaml:"args,omitempty"`
 		Env  map[string]string `yaml:"env,omitempty"`
 		Each bool              `yaml:"each,omitempty"`
-	}{map[string]string{a.kind: a.value}, a.Args, a.Env, a.Each})
+
+		Alias string `yaml:"alias,omitempty"`
+	}{map[string]string{a.kind: a.value}, a.Args, a.Env, a.Each, a.Alias})
 	if err != nil {
 		return nil, err
 	}
