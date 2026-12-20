@@ -214,11 +214,12 @@ Each application under `apps` has one kind:
 
 Each application also takes these options:
 
-| Option | What it does                                                                                                            | Example                            |
-| ------ | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `args` | Arguments placed before the files. Not for `shell` and `desktop`: their command carries its own.                        | `args: [--no-sandbox]`             |
-| `env`  | Environment variables for the application.                                                                              | `env: { DESKTOPINTEGRATION: "1" }` |
-| `each` | One run per file, for an application that opens a single file at a time. `desktop` ignores it: its `Exec` line decides. | `{ cmd: jless, each: true }`       |
+| Option  | What it does                                                                                                            | Example                            |
+| ------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `args`  | Arguments placed before the files. Not for `shell` and `desktop`: their command carries its own.                        | `args: [--no-sandbox]`             |
+| `env`   | Environment variables for the application.                                                                              | `env: { DESKTOPINTEGRATION: "1" }` |
+| `each`  | One run per file, for an application that opens a single file at a time. `desktop` ignores it: its `Exec` line decides. | `{ cmd: jless, each: true }`       |
+| `alias` | A shorter name to use in [rules](#rules). It must not name another application.                                         | `alias: loupe`                     |
 
 ### Rules
 

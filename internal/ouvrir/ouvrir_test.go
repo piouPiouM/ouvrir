@@ -115,7 +115,7 @@ func TestCandidates(t *testing.T) {
 apps:
   nvim: nvim
   ghostwriter: { flatpak: org.kde.ghostwriter }
-  editor: { gui: gnome-text-editor }
+  Text Editor: { gui: gnome-text-editor, alias: editor }
   missing: { flatpak: org.example.Missing }
 rules:
   - match: [text/*]
@@ -125,7 +125,7 @@ rules:
 `)
 	installed := func(n string) bool { return n != "missing" }
 	got := c.candidates("text/markdown", "a.md", installed)
-	want := []string{"ghostwriter", "nvim", "editor", "xdg-open"}
+	want := []string{"ghostwriter", "nvim", "Text Editor", "xdg-open"}
 	if !slices.Equal(got, want) {
 		t.Errorf("candidates() = %v, want %v", got, want)
 	}
@@ -142,6 +142,8 @@ func TestConfigErrors(t *testing.T) {
 		"no kind":               "apps: { x: { each: true } }",
 		"args of desktop":       "apps: { x: { desktop: a, args: [b] } }",
 		"unknown app in a rule": "rules: [{ match: [.md], with: [nvim] }]",
+		"same alias twice":      "apps: { x: { cmd: a, alias: z }, y: { cmd: b, alias: z } }",
+		"alias of another app":  "apps: { x: { cmd: a, alias: y }, y: b }",
 		"rule without with":     "apps: { nvim: nvim }\nrules: [{ match: [.md] }]",
 		"unknown rule key":      "apps: { nvim: nvim }\nrules: [{ match: [.md], with: [nvim], wiht: [nvim] }]",
 	}

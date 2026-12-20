@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -40,6 +41,7 @@ type App struct {
 	Args     []string          `yaml:"args"`
 	Env      map[string]string `yaml:"env"`
 	Each     bool              `yaml:"each"`
+	Alias    string            `yaml:"alias"` // another name for the rules
 
 	kind, value string // the kind field set, and its value
 }
@@ -132,11 +134,19 @@ func parseConfig(r io.Reader) (*Config, error) {
 		cmd := strings.Join(run, " ")
 		c.Apps["xdg-open"] = App{GUI: cmd, Each: true, kind: "gui", value: cmd}
 	}
+	aliases, err := c.aliases()
+	if err != nil {
+		return nil, err
+	}
 	for i, r := range c.Rules {
 		if len(r.Match) == 0 || len(r.With) == 0 {
 			return nil, fmt.Errorf("rule %d: needs match and with", i+1)
 		}
-		for _, name := range r.With {
+		for j, name := range r.With {
+			if key, ok := aliases[name]; ok {
+				name = key
+				r.With[j] = key
+			}
 			if _, ok := c.Apps[name]; !ok {
 				return nil, fmt.Errorf("rule %d: unknown app %q: define it under apps", i+1, name)
 			}
@@ -144,6 +154,40 @@ func parseConfig(r io.Reader) (*Config, error) {
 	}
 	c.Rules = append(c.Rules, Rule{Match: []string{"*"}, With: []string{"xdg-open"}})
 	return c, nil
+}
+
+// aliases returns the application name of each alias. It fails when an alias could also mean
+// another application.
+func (c *Config) aliases() (map[string]string, error) {
+	names := map[string]string{}
+	for _, n := range slices.Sorted(maps.Keys(c.Apps)) {
+		alias := c.Apps[n].Alias
+		if alias == "" || alias == n {
+			continue
+		}
+		other, taken := names[alias]
+		if _, ok := c.Apps[alias]; ok {
+			other, taken = alias, true
+		}
+		if taken {
+			return nil, fmt.Errorf("apps.%s: alias %q already names the app %q", n, alias, other)
+		}
+		names[alias] = n
+	}
+	return names, nil
+}
+
+// named reports whether name is the name or the alias of an application.
+func (c *Config) named(name string) bool {
+	if _, ok := c.Apps[name]; ok {
+		return true
+	}
+	for _, a := range c.Apps {
+		if a.Alias == name {
+			return true
+		}
+	}
+	return false
 }
 
 // check sets the kind of a, and fails unless exactly one kind field is set.

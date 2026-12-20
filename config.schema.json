@@ -29,7 +29,7 @@
           "items": { "type": "string", "minLength": 1, "examples": [".md", "text/markdown", "image/*", "inode/directory", "\"*\""] }
         },
         "with": {
-          "description": "Names of applications under apps, the default first. Only the installed ones are offered.",
+          "description": "Names or aliases of applications under apps, the default first. Only the installed ones are offered.",
           "type": "array",
           "minItems": 1,
           "items": { "type": "string", "minLength": 1 }
@@ -111,6 +111,12 @@
           "description": "Run once per file, for an application that opens one file. Implied by %f in shell; desktop entries decide it themselves.",
           "type": "boolean",
           "default": false
+        },
+        "alias": {
+          "description": "Another name for the application, shorter, to use in rules. No other application may have it as its name or alias.",
+          "type": "string",
+          "minLength": 1,
+          "examples": ["loupe"]
         }
       }
     }
