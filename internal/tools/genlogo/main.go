@@ -1,9 +1,10 @@
 // Command genlogo composes the square ouvrir icon with its wordmark into a
-// horizontal WebP lockup with a transparent background.
+// horizontal WebP or SVG lockup with a transparent background.
 package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"flag"
@@ -17,9 +18,22 @@ import (
 )
 
 type svgRoot struct {
-	XMLName xml.Name `xml:"svg"`
-	ViewBox string   `xml:"viewBox,attr"`
-	Inner   string   `xml:",innerxml"`
+	XMLName xml.Name   `xml:"svg"`
+	ViewBox string     `xml:"viewBox,attr"`
+	Attrs   []xml.Attr `xml:",any,attr"`
+	Inner   string     `xml:",innerxml"`
+}
+
+// namespaces returns the prefix declarations of the root, which Inner needs to stay
+// valid once moved into another document.
+func (r svgRoot) namespaces() string {
+	var decls strings.Builder
+	for _, attr := range r.Attrs {
+		if attr.Name.Space == "xmlns" {
+			fmt.Fprintf(&decls, ` xmlns:%s="%s"`, attr.Name.Local, html.EscapeString(attr.Value))
+		}
+	}
+	return decls.String()
 }
 
 func main() {
@@ -33,8 +47,8 @@ func run() error {
 	svgPath := flag.String("svg", "", "Path to the square icon SVG file (required)")
 	title := flag.String("title", "ouvrir", "Main brand title")
 	subtitle := flag.String("subtitle", "Your CLI File Dispatcher", "Subtitle text")
-	height := flag.Int("size", 256, "Output WebP height in pixels (width scales proportionally)")
-	output := flag.String("out", "logo.webp", "Output WebP file path")
+	height := flag.Int("size", 256, "Output height in pixels (width scales proportionally)")
+	output := flag.String("out", "logo.webp", "Output file path: an .svg extension writes an SVG with embedded fonts (requires -fonts), any other a WebP")
 	darkText := flag.Bool("dark-mode", false, "Use light text for dark backgrounds")
 	fontsDir := flag.String("fonts", "", "Directory of extra font files, as fetch-fonts.sh downloads them (default: system fonts only)")
 	flag.Parse()
@@ -42,6 +56,12 @@ func run() error {
 	if *svgPath == "" {
 		flag.Usage()
 		return errors.New("-svg flag is required")
+	}
+	if *height <= 0 {
+		return fmt.Errorf("-size must be positive, got %d", *height)
+	}
+	if sameFile(*svgPath, *output) {
+		return fmt.Errorf("-out %s would overwrite the -svg icon", *output)
 	}
 
 	rawSVG, err := os.ReadFile(*svgPath)
@@ -57,6 +77,15 @@ func run() error {
 	vb := parsed.ViewBox
 	if vb == "" {
 		vb = "0 0 400 400"
+	}
+
+	isSVG := strings.EqualFold(filepath.Ext(*output), ".svg")
+	upperSubtitle := strings.ToUpper(*subtitle)
+	var fontFaces string
+	if isSVG {
+		if fontFaces, err = embedFonts(*fontsDir, *title, upperSubtitle); err != nil {
+			return fmt.Errorf("embedding fonts: %w", err)
+		}
 	}
 
 	// Base coordinate system: 180 units tall
@@ -97,7 +126,7 @@ func run() error {
 	composedSVG := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d">
   <defs>
-    <style>
+    <style>%s
       .brand-title {
         font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
         font-weight: 800;
@@ -116,7 +145,7 @@ func run() error {
   </defs>
 
   <!-- Embedded Square Icon -->
-  <svg x="%.0f" y="%.0f" width="%.0f" height="%.0f" viewBox="%s">
+  <svg x="%.0f" y="%.0f" width="%.0f" height="%.0f" viewBox="%s"%s>
     %s
   </svg>
 
@@ -128,10 +157,18 @@ func run() error {
   </g>
 </svg>`,
 		totalW, totalH, outW, *height,
-		titleColor, subColor,
-		iconPad, iconPad, iconSize, iconSize, vb, innerSVG,
-		textStartX, html.EscapeString(*title), html.EscapeString(strings.ToUpper(*subtitle)),
+		fontFaces, titleColor, subColor,
+		iconPad, iconPad, iconSize, iconSize, vb, parsed.namespaces(), innerSVG,
+		textStartX, html.EscapeString(*title), html.EscapeString(upperSubtitle),
 	)
+
+	if isSVG {
+		if err := os.WriteFile(*output, []byte(composedSVG), 0o644); err != nil { //nolint:gosec // A public asset, not a secret.
+			return fmt.Errorf("writing SVG: %w", err)
+		}
+		fmt.Printf("Generated %s (%dx%d px, transparent background)\n", *output, outW, *height)
+		return nil
+	}
 
 	tmpFile, err := os.CreateTemp("", "ouvrir-lockup-*.svg")
 	if err != nil {
@@ -164,6 +201,13 @@ func run() error {
 	return nil
 }
 
+// sameFile reports whether both paths lead to one existing file, links included.
+func sameFile(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
 // encodeWebP compresses pngFile into webpFile with cwebp. Near-lossless keeps the text
 // edges sharp for about 20% less than lossless.
 func encodeWebP(pngFile, webpFile string) error {
@@ -175,6 +219,56 @@ func encodeWebP(pngFile, webpFile string) error {
 		return fmt.Errorf("cwebp: %w (%s)", err, out)
 	}
 	return nil
+}
+
+// embedFonts returns the @font-face rules of the lockup fonts, each reduced to the
+// characters it renders: an SVG shown as an image cannot load external fonts.
+func embedFonts(fontsDir, title, subtitle string) (string, error) {
+	if fontsDir == "" {
+		return "", errors.New("-fonts flag is required for SVG output")
+	}
+	titleFace, err := fontFace(filepath.Join(fontsDir, "JetBrainsMono-ExtraBold.ttf"), "JetBrains Mono", 800, title)
+	if err != nil {
+		return "", err
+	}
+	subtitleFace, err := fontFace(filepath.Join(fontsDir, "SpaceGrotesk-Bold.ttf"), "Space Grotesk", 700, subtitle)
+	if err != nil {
+		return "", err
+	}
+	return titleFace + subtitleFace, nil
+}
+
+// fontFace subsets fontFile to the characters of text with pyftsubset and returns it
+// as a @font-face rule holding the WOFF2 data. It fails on a character the font lacks,
+// which viewers would draw in a font of their own, or refuse if it is a control one.
+func fontFace(fontFile, family string, weight int, text string) (string, error) {
+	if _, err := os.Stat(fontFile); err != nil {
+		return "", fmt.Errorf("font not available, run fetch-fonts.sh: %w", err)
+	}
+	tmpDir, err := os.MkdirTemp("", "genlogo-subset-*")
+	if err != nil {
+		return "", fmt.Errorf("creating temp directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	subset := filepath.Join(tmpDir, "subset.woff2")
+	out, err := exec.Command("pyftsubset", fontFile, "--text="+text, "--flavor=woff2", "--no-hinting", "--no-ignore-missing-unicodes", "--output-file="+subset).CombinedOutput()
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", errors.New("pyftsubset not found in PATH (install fonttools[woff])")
+	}
+	if err != nil {
+		return "", fmt.Errorf("pyftsubset: %w (%s)", err, out)
+	}
+	data, err := os.ReadFile(subset)
+	if err != nil {
+		return "", fmt.Errorf("reading font subset: %w", err)
+	}
+	return fmt.Sprintf(`
+      @font-face {
+        font-family: "%s";
+        font-weight: %d;
+        src: url("data:font/woff2;base64,%s") format("woff2");
+      }`, family, weight, base64.StdEncoding.EncodeToString(data)), nil
 }
 
 // fontconfigFile writes a fontconfig configuration adding fontsDir to the system fonts,

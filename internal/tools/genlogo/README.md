@@ -1,22 +1,23 @@
 # `genlogo`: the `ouvrir` logo generator
 
-A development-only Go command (`internal/tools/genlogo`) for generating high-resolution, transparent horizontal WebP lockups from the `ouvrir` square vector icon (`assets/ouvrir-logo.svg`).
+A development-only Go command (`internal/tools/genlogo`) for generating high-resolution, transparent horizontal WebP or SVG lockups from the `ouvrir` square vector icon (`assets/ouvrir-logo.svg`).
 
 ## Overview
 
-The script dynamically composes the square SVG mark alongside the `ouvrir` wordmark (**JetBrains Mono**) and subtitle (**Space Grotesk**), automatically calculating the canvas width based on text length and rasterizing the result with a transparent background, then compressing it to WebP.
+The script dynamically composes the square SVG mark alongside the `ouvrir` wordmark (**JetBrains Mono**) and subtitle (**Space Grotesk**), automatically calculating the canvas width based on text length and rasterizing the result with a transparent background, then compressing it to WebP. With an `.svg` output, it skips the rasterization and embeds the fonts, reduced to the characters used, so the logo looks the same everywhere web fonts are supported.
 
 ---
 
 ## Prerequisites
 
 1. **Go** (`1.20+` recommended)
-2. **An SVG Rasterizer** installed in your `PATH`. The script automatically detects and uses the best available renderer in the following priority order:
+2. **An SVG Rasterizer** (WebP output only) installed in your `PATH`. The script automatically detects and uses the best available renderer in the following priority order:
    - **`resvg`** *(Recommended for sharpest font & letter-spacing fidelity)*
    - **`rsvg-convert`** (`librsvg`)
    - **`inkscape`**
    - **`magick`** (ImageMagick)
-3. **[`cwebp`](https://developers.google.com/speed/webp/docs/cwebp)**: compresses the rendered image to near-lossless WebP.
+3. **[`cwebp`](https://developers.google.com/speed/webp/docs/cwebp)**: compresses the rendered image to near-lossless WebP (WebP output only).
+4. **[`pyftsubset`](https://fonttools.readthedocs.io/en/latest/subset/)**: embeds the fonts (SVG output only). Install it with `uv tool install 'fonttools[woff]'` or `pipx install 'fonttools[woff]'`.
 
 ### Installing a Rasterizer and `cwebp`
 
@@ -42,11 +43,6 @@ sudo apt update && sudo apt install webp librsvg2-bin
 sudo pacman -S libwebp-utils resvg
 ```
 
-**Windows (Scoop / Winget):**
-```bash
-scoop install libwebp resvg
-```
-
 ---
 
 ## Usage
@@ -70,8 +66,8 @@ go run ./internal/tools/genlogo \
 | `-svg` | `string` | *(Required)* | Path to the input square SVG icon file. |
 | `-title` | `string` | `"ouvrir"` | Main brand wordmark text. |
 | `-subtitle` | `string` | `"CLI FILE DISPATCHER • CHOOSE OR OPEN WITH ANY APP"` | Secondary tagline rendered below the title (automatically uppercased). |
-| `-size` | `int` | `256` | Output WebP height in pixels. Width scales proportionally to fit the text. |
-| `-out` | `string` | `"logo.webp"` | Destination file path for the generated transparent WebP. |
+| `-size` | `int` | `256` | Output height in pixels. Width scales proportionally to fit the text. |
+| `-out` | `string` | `"logo.webp"` | Destination file path. An `.svg` extension writes an SVG and requires `-fonts`; any other writes a WebP. |
 | `-dark-mode` | `bool` | `false` | Renders light typography (`#F8FAFC` / `#94A3B8`) suitable for dark backgrounds. |
 | `-fonts` | `string` | `""` | Directory of extra font files added to the system fonts, such as `internal/tools/genlogo/fonts`. |
 
@@ -106,7 +102,19 @@ go run ./internal/tools/genlogo \
   -out assets/ouvrir-banner@2x.webp
 ```
 
-### 4. Building a Reusable Binary
+### 4. SVG with Embedded Fonts
+```bash
+make fonts
+go run ./internal/tools/genlogo \
+  -svg assets/ouvrir-logo.svg \
+  -fonts internal/tools/genlogo/fonts \
+  -size 400 \
+  -out assets/ouvrir-light.svg
+```
+
+Browsers render the embedded fonts. Tools that ignore `@font-face`, such as `resvg` and Inkscape, need the fonts installed.
+
+### 5. Building a Reusable Binary
 If you plan to run the generator frequently, compile it once:
 ```bash
 go build -o bin/genlogo ./internal/tools/genlogo
