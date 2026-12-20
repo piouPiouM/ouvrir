@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -24,6 +26,13 @@ func TestRun(t *testing.T) {
 		{name: "init takes no file", args: []string{"init", "a.md"}, code: 2},
 		{name: "yes is for init", args: []string{"-y", "a.md"}, code: 2, stderr: "unknown shorthand flag"},
 		{name: "open", args: []string{"-n", "a.md"}, stdout: "xdg-open: xdg-open " + dir + "/a.md &", stderr: "a.md: no such file"},
+		{name: "app", args: []string{"--app", "xdg-open", "-n", "a.md"}, stdout: "xdg-open: xdg-open " + dir + "/a.md &", stderr: "a.md: no such file"},
+		{name: "app with a file named almost like a command", args: []string{"--app", "xdg-open", "-n", "chekc"}, stdout: "xdg-open: xdg-open " + dir + "/chekc &"},
+		{name: "unknown app", args: []string{"--app", "bogus", "a.md"}, code: 1, stderr: `unknown app "bogus"`},
+		{name: "empty app", args: []string{"--app", "", "a.md"}, code: 1, stderr: `unknown app ""`},
+		{name: "pick json", args: []string{"pick", "--json", "a&b.md"}, stdout: "[\n  {\n    \"files\": [\n      \"a&b.md\"\n    ],\n    \"apps\": [\n      {\n        \"name\": \"xdg-open\",\n        \"kind\": \"gui\",", stderr: "a&b.md: no such file"},
+		{name: "pick json not UTF-8", args: []string{"pick", "--json", "caf\xe9.md"}, code: 1, stderr: `"caf\xe9.md": not UTF-8`},
+		{name: "pick json needs a file", args: []string{"pick", "--json"}, code: 2},
 		{name: "flags stop at the first file", args: []string{"-n", "a.md", "-n"}, stdout: "xdg-open: xdg-open " + dir + "/a.md &\nxdg-open: xdg-open " + dir + "/-n &"},
 		{name: "mistyped command", args: []string{"chekc"}, code: 2, stderr: `did you mean check?`},
 		{name: "a file named like a command", args: []string{"-n", "--", "check"}, stdout: "xdg-open: xdg-open " + dir + "/check &"},
@@ -58,5 +67,37 @@ func TestRun(t *testing.T) {
 				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.stderr)
 			}
 		})
+	}
+}
+
+// TestTerminalAppWithoutTerminal checks that --terminal here keeps terminal applications when
+// no terminal can open, as when a file manager calls ouvrir without a terminal.
+func TestTerminalAppWithoutTerminal(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("PATH", dir)
+	t.Setenv("TERMINAL", "")
+	for name, content := range map[string]string{
+		"edit":               "#!/bin/sh\n",
+		"a.md":               "",
+		"ouvrir/config.yaml": "apps: { edit: edit }\nrules: [{ match: ['*.md'], with: [edit] }]\n",
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o700); err != nil { //nolint:gosec // edit must be executable
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{
+		{"pick", "--json", "--terminal", "here", "a.md"},
+		{"--app", "edit", "-n", "--terminal", "here", "a.md"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "edit") {
+			t.Errorf("run(%q) = %d, stdout %q, stderr %q, want edit", args, code, stdout.String(), stderr.String())
+		}
 	}
 }

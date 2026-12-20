@@ -84,6 +84,48 @@ func Open(files []string, pick bool, o Options) error {
 			return err
 		}
 	}
+	return c.open(groups, o)
+}
+
+// OpenWith opens the files with the application called name, or with that alias, whatever
+// their type.
+func OpenWith(name string, files []string, o Options) error {
+	c, err := load()
+	if err != nil {
+		return err
+	}
+	c.here = o.Terminal.here()
+	if name, err = c.installedApp(name); err != nil {
+		return err
+	}
+	for _, f := range files {
+		warnMissing(f, o.Err)
+	}
+	return c.open([]*group{{names: []string{name}, files: files}}, o)
+}
+
+// installedApp returns the name of the application that has this name or alias. It fails
+// when the configuration has none, or when it is not installed.
+func (c *Config) installedApp(name string) (string, error) {
+	if _, ok := c.Apps[name]; !ok {
+		aliases, err := c.aliases()
+		if err != nil {
+			return "", err
+		}
+		key, ok := aliases[name]
+		if !ok {
+			return "", fmt.Errorf("unknown app %q: ouvrir check lists them", name)
+		}
+		name = key
+	}
+	if why := c.Apps[name].missing(c.here); why != "" {
+		return "", fmt.Errorf("%s: %s", shown(name), why)
+	}
+	return name, nil
+}
+
+// open opens each group with the first of its names, all at once.
+func (c *Config) open(groups []*group, o Options) error {
 	// With stdout redirected, the runs stay here: a new terminal would keep their output.
 	windows := o.Terminal == TerminalAuto && inForeground(os.Stdout.Fd()) && canOpenTerminal()
 	return runAll(c.launchesAtOnce(groups, windows), o)
@@ -188,10 +230,7 @@ func (c *Config) group(files []string, byList bool, mimeOf func(string) string, 
 	var groups []*group
 	byKey := map[string]*group{}
 	for i, f := range files {
-		if !fileExists(f) {
-			// Detached applications hide their errors, and a sandboxed one cannot create it.
-			_, _ = fmt.Fprintf(warn, "ouvrir: %s: no such file\n", shown(f))
-		}
+		warnMissing(f, warn)
 		names := c.candidates(mimes[i], filepath.Base(f), c.installed)
 		if len(names) == 0 {
 			return nil, fmt.Errorf("%s: no installed application, not even xdg-open", shown(f))
@@ -209,6 +248,14 @@ func (c *Config) group(files []string, byList bool, mimeOf func(string) string, 
 		g.files = append(g.files, f)
 	}
 	return groups, nil
+}
+
+// warnMissing warns when a file does not exist: detached applications hide their errors, and
+// a sandboxed one cannot create it.
+func warnMissing(file string, warn io.Writer) {
+	if !fileExists(file) {
+		_, _ = fmt.Fprintf(warn, "ouvrir: %s: no such file\n", shown(file))
+	}
 }
 
 // exitStatus returns the exit status of a failed run: the application's, or 1 when it
