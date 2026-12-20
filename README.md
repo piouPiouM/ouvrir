@@ -157,6 +157,13 @@ terminal for every terminal application. `ouvrir` counts as called from a termin
 when it runs in the foreground of that terminal, so a compositor keybinding started from a
 VT login gets a new terminal too. `--terminal here` or `--terminal new` forces either.
 
+`ouvrir --app` opens the files with one application of the [configuration](#applications),
+by name or alias, whatever their type:
+
+```sh
+ouvrir --app GIMP photo.jpg
+```
+
 `ouvrir` opens files, not URLs.
 
 > [!TIP]
@@ -182,6 +189,17 @@ redirected. With `xargs`, pass `-o` so that terminal applications get the termin
 ```sh
 find . -name '*.pdf' -print0 | xargs -0 -o ouvrir pick
 ```
+
+To show the list in another tool, `ouvrir pick --json` prints it and opens nothing: an
+array of picks, each with its `files` and its `apps`, the default first. Open the files
+with the `name` of an application:
+
+```sh
+app=$(ouvrir pick --json photo.jpg | jq -r '.[0].apps[].name' | fzf) && ouvrir --app "$app" photo.jpg
+```
+
+When `ouvrir` has no terminal, the list leaves out terminal applications if no new
+terminal can open. Add `--terminal here` when the tool runs `ouvrir --app` in a terminal.
 
 | Key             | Action                                      |
 | --------------- | ------------------------------------------- |
@@ -362,8 +380,14 @@ commands or flags. `ouvrir completion SHELL --help` gives the system-wide paths.
 
 ## Using ouvrir in Yazi
 
-To open files from [yazi](https://yazi-rs.github.io) with `ouvrir`, make it the opener
-of every file in `~/.config/yazi/yazi.toml`:
+These examples need [yazi](https://yazi-rs.github.io) 26.8.15 or later, and are tested with
+26.9.1. `%s` is the selected files, or the hovered one. `block = true` and `--block` hand
+the terminal to `ouvrir`, for the picker and terminal applications; `ouvrir` detaches GUI
+applications itself, so yazi comes back at once.
+
+### Open files with ouvrir
+
+In `~/.config/yazi/yazi.toml`:
 
 ```toml
 [opener]
@@ -372,17 +396,23 @@ ouvrir-pick = [{ run = "ouvrir pick %s", block = true, desc = "ouvrir: pick the 
 
 [open]
 prepend_rules = [
-  { url = "*", use = ["ouvrir", "ouvrir-pick"] },
+  { mime = "vfs/{absent,stale}", use = "download" },
+  { mime = "trash/**", use = ["open", "trash"] },
+  { mime = "application/{zip,rar,7z*,tar,gzip,xz,zstd,bzip*,lzma,compress,archive,cpio,arj,xar,ms-cab*}", use = ["ouvrir", "ouvrir-pick", "extract", "reveal"] },
+  { mime = "{audio,video}/*", use = ["ouvrir", "ouvrir-pick", "play", "reveal"] },
+  { mime = "image/*", use = ["ouvrir", "ouvrir-pick", "open", "reveal"] },
+  { url = "*", use = ["ouvrir", "ouvrir-pick", "edit", "reveal"] },
 ]
 ```
 
-`o` and `enter` open with the default application, `O` offers the picker too. `%s` is
-the selected files, or the hovered one; `ouvrir` opens together those that share an
-application. `block = true` hands the terminal to `ouvrir`, for terminal applications
-and the picker; GUI applications are detached by `ouvrir` itself, so yazi gets the
-terminal back at once. Directories still open in yazi.
+`o` and `enter` open with the default application of each type. `O` lists `ouvrir`, its
+picker, then the openers of yazi, such as "Extract here" for an archive. yazi reads only
+the first rule that matches, so each one names the openers of yazi to keep. Directories
+keep the rule of yazi.
 
-To pick with one key, in `~/.config/yazi/keymap.toml`:
+### Pick the application with one key
+
+In `~/.config/yazi/keymap.toml`, to open the [picker](#picker) with `ctrl+o`:
 
 ```toml
 [[mgr.prepend_keymap]]
@@ -391,8 +421,117 @@ run  = "shell --block -- ouvrir pick %s"
 desc = "Open with: pick the application (ouvrir)"
 ```
 
-yazi passes absolute paths, so a file named `check` or `-n` stays a file. Older yazi
-versions write `"$@"` instead of `%s`, and `rules` instead of `prepend_rules`.
+### Open with a given application
+
+To give an application its own key, whatever the type of the files, name it as in `apps`:
+
+```toml
+[[mgr.prepend_keymap]]
+on   = "<C-e>"
+run  = "shell --block -- ouvrir --app nvim %s"
+desc = "Edit in Neovim (ouvrir)"
+```
+
+### Pick in a menu of yazi
+
+<details>
+<summary>Show the plugin and its key binding</summary>
+
+A plugin can show the applications in a menu of yazi, one key each, instead of leaving it
+for the picker. It reads the list from `ouvrir pick --json` and opens with `ouvrir --app`.
+Save it as `~/.config/yazi/plugins/ouvrir.yazi/main.lua`:
+
+```lua
+--- @since 26.8.15
+
+local KEYS = "1234567890abcdefghijklmnopqrstuvwxyz"
+
+-- The selected files, or the hovered one.
+local targets = ya.sync(function()
+	local paths = {}
+	for _, file in pairs(cx.active.selected) do
+		paths[#paths + 1] = tostring(file.path)
+	end
+	local hovered = cx.active.current.hovered
+	if #paths == 0 and hovered then
+		paths[1] = tostring(hovered.path)
+	end
+	return paths
+end)
+
+local function fail(message)
+	ya.notify { title = "ouvrir", content = message, level = "error", timeout = 5 }
+end
+
+-- One menu per pick, as in ouvrir pick. Returns the application, or nil.
+local function choose(pick)
+	local cands = {}
+	for i, app in ipairs(pick.apps) do
+		if i <= #KEYS then
+			cands[i] = { on = KEYS:sub(i, i), desc = app.name }
+		end
+	end
+	local i = ya.which { cands = cands }
+	return i and pick.apps[i]
+end
+
+local function entry()
+	local paths = targets()
+	if #paths == 0 then
+		return
+	end
+	local output, err = Command("ouvrir")
+		:arg({ "pick", "--json", "--terminal", "here", "--" })
+		:arg(paths)
+		:stdout(Command.PIPED)
+		:stderr(Command.PIPED)
+		:output()
+	if not output then
+		return fail(tostring(err))
+	elseif not output.status.success then
+		return fail(output.stderr)
+	end
+
+	local runs, by_name = {}, {} -- one run per application, even when several picks share it
+	for _, pick in ipairs(ya.json_decode(output.stdout)) do
+		local app = choose(pick)
+		if not app then
+			return -- cancelled: nothing opens
+		end
+		local run = by_name[app.name]
+		if not run then
+			-- Only terminal applications need the terminal: the others do not wait for them.
+			run = { words = { "ouvrir", "--app", ya.quote(app.name), "--" }, block = app.kind == "cmd" or app.kind == "shell" }
+			by_name[app.name] = run
+			runs[#runs + 1] = run
+		end
+		for _, file in ipairs(pick.files) do
+			run.words[#run.words + 1] = ya.quote(file)
+		end
+	end
+	for _, run in ipairs(runs) do
+		-- yazi expands %s and the like in a shell command: %% is a plain %.
+		local command = table.concat(run.words, " "):gsub("%%", "%%%%")
+		ya.emit("shell", { command, block = run.block })
+	end
+end
+
+return { entry = entry }
+```
+
+Then bind it, in place of the picker above:
+
+```toml
+[[mgr.prepend_keymap]]
+on   = "<C-o>"
+run  = "plugin ouvrir"
+desc = "Open with (ouvrir)"
+```
+
+Files with different lists of applications get one menu each, and `esc` in any of them
+opens nothing.
+
+</details>
 
 ## Runtime tools
 

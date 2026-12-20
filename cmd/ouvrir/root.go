@@ -12,6 +12,7 @@ import (
 
 func newRootCmd() *cobra.Command {
 	var dryRun bool
+	var app string
 	var terminal terminalFlag
 	root := &cobra.Command{
 		Use:   "ouvrir FILE...",
@@ -48,6 +49,7 @@ Exit status:
   ouvrir notes.md img.png      each with its own, together when it is the same
   ouvrir -n notes.md           print the command instead of running it
   ouvrir pick notes.md         choose the application in a list
+  ouvrir --app GIMP a.png      open with this application of the configuration
   ouvrir init                  write a configuration from the system defaults
   ouvrir info scan             add installed applications to the configuration
   ouvrir ./check               open a file named like a command
@@ -60,6 +62,9 @@ Exit status:
 		SilenceUsage:               true,
 		SilenceErrors:              true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("app") {
+				return ouvrir.OpenWith(app, args, terminal.options(cmd, dryRun))
+			}
 			if err := mistypedCommand(cmd, args); err != nil {
 				return err
 			}
@@ -67,6 +72,7 @@ Exit status:
 		},
 	}
 	root.Flags().BoolVarP(&dryRun, "dry-run", "n", false, "print each command, as a shell line, instead of running it")
+	root.Flags().StringVar(&app, "app", "", "open with the application of this `name` or alias in the configuration, whatever the type")
 	root.Flags().Var(&terminal, "terminal", terminalUsage)
 	root.Flags().SetInterspersed(false) // after the first file, a file named -n is a file
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })

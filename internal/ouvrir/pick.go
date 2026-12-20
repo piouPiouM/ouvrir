@@ -1,11 +1,13 @@
 package ouvrir
 
 import (
+	"encoding/json"
 	"fmt"
 	"image/color"
 	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -33,6 +35,49 @@ func (c *Config) pick(names, files []string) (string, error) {
 		Options(options...).
 		Value(&choice)
 	return choice, ask("pick", selection)
+}
+
+// pickJSON is one pick: the files that share it and their applications, the default first.
+type pickJSON struct {
+	Files []string  `json:"files"`
+	Apps  []appJSON `json:"apps"`
+}
+
+type appJSON struct {
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
+// PrintPicks prints the picks that Open would ask for, as JSON, and opens nothing.
+func PrintPicks(files []string, o Options) error {
+	for _, f := range files {
+		// json would replace the bytes, and the script would open another file.
+		if !utf8.ValidString(f) {
+			return fmt.Errorf("%q: not UTF-8, JSON cannot hold this file name", f)
+		}
+	}
+	c, err := load()
+	if err != nil {
+		return err
+	}
+	c.here = o.Terminal.here()
+	groups, err := c.group(files, true, mimeType, o.Err)
+	if err != nil {
+		return err
+	}
+	picks := make([]pickJSON, len(groups))
+	for i, g := range groups {
+		picks[i].Files = g.files
+		for _, n := range g.names {
+			a := c.Apps[n]
+			picks[i].Apps = append(picks[i].Apps, appJSON{Name: n, Kind: a.kind, Value: a.value})
+		}
+	}
+	e := json.NewEncoder(o.Out)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	return e.Encode(picks)
 }
 
 // confirm asks a yes or no question on the terminal, no by default.

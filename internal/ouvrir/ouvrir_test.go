@@ -519,6 +519,22 @@ func TestPickAll(t *testing.T) {
 	}
 }
 
+func TestInstalledApp(t *testing.T) {
+	fakePath(t, map[string]string{"nvim": ""})
+	c := mustParse(t, `
+apps:
+  Neovim: { cmd: nvim, alias: vi }
+  gone: no-such-command
+`)
+	c.here = true
+	for name, want := range map[string]string{"Neovim": "Neovim", "vi": "Neovim", "gone": "", "bogus": ""} {
+		got, err := c.installedApp(name)
+		if got != want || (err == nil) != (want != "") {
+			t.Errorf("installedApp(%q) = %q, %v, want %q", name, got, err, want)
+		}
+	}
+}
+
 // TestLaunchesAtOnce checks that no run waits for an application to close, when a new
 // terminal can open.
 func TestLaunchesAtOnce(t *testing.T) {
