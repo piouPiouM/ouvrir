@@ -4,8 +4,7 @@ name: ci
 
 on:
   pull_request:
-    # Remove this filter before making the check required: a skipped workflow blocks the merge.
-    paths-ignore: ["**.md", "assets/**"]
+    # No path filter: `check` is required, and a skipped workflow would block the merge.
 
 permissions:
   contents: read
