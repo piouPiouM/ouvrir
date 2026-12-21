@@ -173,7 +173,20 @@ ouvrir --app GIMP photo.jpg
 ### Picker
 
 `ouvrir pick` lists the installed applications that the [rules](#rules) configure for the
-type of the files, the default first, with their kind and command.
+type of the files, the default first, with their kind and command. Then come the other
+installed applications that open the type, as their desktop entries and the `mimeapps.list`
+files say: `not in config` tags those missing from the configuration, `not in rules` those
+in `apps` that no rule gives for the files. `a` shows those that open other types too.
+
+`enter` opens the files with one of these, and leaves the configuration as it is. `o`
+also adds it to `apps` when missing, and to the rule that gives the files their default, after it: the
+default stays. `d` makes the picked application the default instead, first in the best
+rule for the files, one of the configuration too. A rule for a MIME glob (`text/*`) or `*`
+would offer it for more types: a rule for the type of the files gets it instead. So does a
+rule that matches other types too, such as `[image/jpeg, image/png]`: a rule for
+`image/png` alone goes before it, and the other types keep their default. The previous file
+is kept as `config.yaml.<date>.bak`. To stop the suggestions, set
+`suggestions: false` under [`settings.pick`](#settings).
 
 With several files, those that offer the same applications, such as two PNG images, share
 one pick. Files that offer a different list get a pick of their own. Nothing opens before
@@ -206,17 +219,21 @@ terminal can open. Add `--terminal here` when the tool runs `ouvrir --app` in a 
 | `↑` `↓`         | move                                        |
 | `/`             | filter, by name, kind, command or app ID    |
 | `i`             | show or hide the app IDs                    |
+| `a`             | show or hide the applications of any type   |
 | `enter`         | open with the selection                     |
+| `o`             | open, and add it to the config or its rules |
+| `d`             | open, and make the selection the default    |
 | `esc`           | leave the filter, or cancel                 |
 | `ctrl+c`        | cancel: nothing more opens, exit status 130 |
 
 ## Configuration
 
 The configuration is `~/.config/ouvrir/config.yaml` (or
-`$XDG_CONFIG_HOME/ouvrir/config.yaml`). It has two parts:
+`$XDG_CONFIG_HOME/ouvrir/config.yaml`). It has three parts:
 
 - `apps`: the applications, and how each one runs. See [Applications](#applications).
 - `rules`: which applications open which files, the default first. See [Rules](#rules).
+- `settings`: how the commands work, by command, all optional. See [Settings](#settings).
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/pioupioum/ouvrir/main/config.schema.json
@@ -238,6 +255,20 @@ rules:
 
 Without a configuration file, every file opens with `xdg-open`.
 [`config.example.yaml`](config.example.yaml) shows every kind of application.
+
+### Settings
+
+Each command has its own block under `settings`:
+
+| Setting            | Default | What it does                                                                           |
+| ------------------ | ------- | -------------------------------------------------------------------------------------- |
+| `pick.suggestions` | `true`  | `ouvrir pick` also offers the installed applications that no rule gives for the type   |
+
+```yaml
+settings:
+  pick:
+    suggestions: false
+```
 
 ### Editor completion
 

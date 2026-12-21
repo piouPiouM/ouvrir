@@ -14,9 +14,30 @@
       "description": "File types and their applications. For a file, the best match ranks first: file name, then MIME type, then MIME glob, then *. Within a rank, the rule order wins. xdg-open always comes last.",
       "type": "array",
       "items": { "$ref": "#/definitions/rule" }
-    }
+    },
+    "settings": { "$ref": "#/definitions/settings" }
   },
   "definitions": {
+    "settings": {
+      "description": "How the commands of ouvrir work, by command. Every setting is optional.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pick": { "$ref": "#/definitions/pickSettings" }
+      }
+    },
+    "pickSettings": {
+      "description": "Settings of ouvrir pick.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "suggestions": {
+          "description": "Also offer the installed applications that open the type of the files and that no rule gives for them. enter opens with one, o adds it to the rule of the type too, and to apps when missing, d makes it the default.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
     "rule": {
       "type": "object",
       "additionalProperties": false,

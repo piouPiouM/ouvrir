@@ -24,6 +24,8 @@ type foundApp struct {
 	visible    bool   // in the menus
 	opensFiles bool   // its command takes files
 	configured bool   // the configuration has it
+	other      bool   // the pick: its desktop entry does not open the type of the files
+	unruled    bool   // the pick: the configuration has it, but no rule gives it for the files
 	program    string // the path of what its command runs, when it adds no arguments
 }
 
@@ -440,6 +442,74 @@ func (c *Config) keyed(apps []foundApp) map[string]App {
 // of c whatever the menus say. The new ones get a name free in c.
 func (c *Config) scan() []foundApp {
 	entries := desktopApps(desktopEntries(), anyApp)
+	return c.known(entries, appImages(entries, func(string) bool { return true }))
+}
+
+// suggestions returns the installed applications that open files of type mime, as their
+// desktop entries and the mimeapps.list files say, those of c included.
+// shortcut: the type itself, not its parents (text/plain for text/markdown); add them if
+// the lists come out short.
+func (c *Config) suggestions(mime string) []foundApp {
+	if mime == "" {
+		return nil
+	}
+	byMime, removed, _ := scanMimeApps(mimeAppsFiles()) // unreadable: the entries still tell
+	paths := slices.DeleteFunc(desktopEntries(), func(p string) bool {
+		id := desktopID(p)
+		declared := slices.Contains(strings.Split(desktopKey(p, "MimeType"), ";"), mime) && !slices.Contains(removed[mime], id)
+		return !declared && !slices.Contains(byMime[mime], id)
+	})
+	return c.openers(desktopApps(paths, anyApp))
+}
+
+// others returns the installed applications that open files, of any type, but those of c
+// called names, that the pick has already, and those in suggested.
+func (c *Config) others(names []string, suggested []foundApp) []foundApp {
+	apps := slices.DeleteFunc(without(c.openers(desktopApps(desktopEntries(), anyApp)), names), func(a foundApp) bool {
+		return slices.ContainsFunc(suggested, func(s foundApp) bool { return s.key() == a.key() })
+	})
+	for i := range apps {
+		apps[i].other = true
+	}
+	return apps
+}
+
+// openers returns those of entries that open files, by title: those of c, once each and as c
+// runs them, when they can run, and the others that the menus show.
+func (c *Config) openers(entries []foundApp) []foundApp {
+	var apps []foundApp
+	seen := map[string]bool{} // several entries may run one application of c
+	for _, a := range c.known(entries, nil) {
+		if !a.opensFiles || seen[a.name] {
+			continue
+		}
+		if a.configured {
+			a.App, a.title, a.unruled = c.Apps[a.name], a.name, true
+			if !a.installed(c.here) { // not c.installed: its cache is not for concurrent use
+				continue
+			}
+		}
+		seen[a.name] = true
+		apps = append(apps, a)
+	}
+	slices.SortStableFunc(apps, func(a, b foundApp) int { return cmp.Compare(strings.ToLower(a.title), strings.ToLower(b.title)) })
+	return apps
+}
+
+// without returns apps but those of the configuration called names.
+func without(apps []foundApp, names []string) []foundApp {
+	var out []foundApp
+	for _, a := range apps {
+		if !a.configured || !slices.Contains(names, a.name) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// known returns entries then files, once each: those that c has under their name in c,
+// marked configured, and the others that the menus show, under a name free in c.
+func (c *Config) known(entries, files []foundApp) []foundApp {
 	configured := map[[2]string]string{} // what it runs → its name in c
 	for _, n := range slices.Sorted(maps.Keys(c.Apps)) {
 		a := c.Apps[n]
@@ -482,7 +552,7 @@ func (c *Config) scan() []foundApp {
 	slices.SortStableFunc(entries, func(a, b foundApp) int { return cmp.Compare(rank(a), rank(b)) })
 	var apps []foundApp
 	// The files last: an AppImage with an entry is as its entry says.
-	for _, a := range distinct(slices.Concat(entries, appImages(entries, func(string) bool { return true }))) {
+	for _, a := range distinct(slices.Concat(entries, files)) {
 		if n := configured[a.key()]; n != "" {
 			a.name, a.configured = n, true
 		} else {

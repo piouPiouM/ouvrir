@@ -3,12 +3,10 @@ package ouvrir
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"charm.land/lipgloss/v2"
 	"go.yaml.in/yaml/v3"
@@ -126,17 +124,7 @@ func Scan(o Options) error {
 
 // saveApps adds apps to the configuration file at path, created if needed.
 func saveApps(path string, apps map[string]App, o Options) error {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		data = []byte(modeline() + "\n")
-	} else if err != nil {
-		return err
-	}
-	data, err = addApps(data, apps)
-	if err != nil {
-		return err
-	}
-	backup, err := writeConfig(path, data, time.Now())
+	backup, err := editFile(path, configEdit{apps: apps})
 	if err != nil {
 		return err
 	}
@@ -150,4 +138,13 @@ func saveApps(path string, apps map[string]App, o Options) error {
 	}
 	_, err = fmt.Fprint(o.Out, msg+"Name them in the with list of a rule to open files with them.\n")
 	return err
+}
+
+// shownList returns names as shown, separated by commas: they may come from file names.
+func shownList(names []string) string {
+	s := make([]string, len(names))
+	for i, n := range names {
+		s[i] = shown(n)
+	}
+	return strings.Join(s, ", ")
 }

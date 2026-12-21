@@ -15,22 +15,26 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// pick asks on the terminal which of the applications names opens files, the default
-// first.
-func (c *Config) pick(names, files []string) (string, error) {
-	rows := make([]foundApp, len(names))
-	for i, n := range names {
+// pick asks on the terminal which application opens the files of g: one of its names, the
+// default first, or one it suggests. With the suggestions, a shows the other applications.
+func (c *Config) pick(g *group) (choice, error) {
+	rows := make([]foundApp, len(g.names))
+	for i, n := range g.names {
 		a := c.Apps[n]
 		rows[i] = foundApp{App: a, name: n, title: n, configured: true}
 		if a.kind == "desktop" || a.kind == "flatpak" {
 			rows[i].id = a.value
 		}
 	}
-	l, err := runList(newPickList(rows, files), "pick")
-	if err != nil {
-		return "", err
+	l := newPickList(append(rows, g.suggested...), g.files)
+	if c.Settings.suggests() {
+		l.more = func() []foundApp { return c.others(g.names, g.suggested) } // may outlive the list: nothing writes to c
 	}
-	return l.rows[l.cursor].name, nil
+	l, err := runList(l, "pick")
+	if err != nil {
+		return choice{}, err
+	}
+	return choice{app: l.rows[l.cursor], save: l.save, first: l.first}, nil
 }
 
 // pickJSON is one pick: the files that share it and their applications, the default first.
@@ -58,7 +62,7 @@ func PrintPicks(files []string, o Options) error {
 		return err
 	}
 	c.here = o.Terminal.here()
-	groups, err := c.group(files, true, mimeType, o.Err)
+	groups, err := c.group(files, true, mimeType, nil, o.Err)
 	if err != nil {
 		return err
 	}

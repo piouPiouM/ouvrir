@@ -463,6 +463,8 @@ func TestSchema(t *testing.T) {
 		{"config", s.Properties, yamlKeys(Config{})},
 		{"rule", s.Definitions["rule"].Properties, yamlKeys(Rule{})},
 		{"app", s.Definitions["appObject"].Properties, yamlKeys(App{})},
+		{"settings", s.Definitions["settings"].Properties, yamlKeys(Settings{})},
+		{"pick settings", s.Definitions["pickSettings"].Properties, yamlKeys(PickSettings{})},
 	} {
 		got := slices.Sorted(func(yield func(string) bool) {
 			for k := range tt.schema {
@@ -592,18 +594,132 @@ func TestMapParallel(t *testing.T) {
 }
 
 func TestPickAll(t *testing.T) {
+	c := mustParse(t, "apps: { a: a, b: b, c: c }\nrules: [{ match: [.md], with: [a, b] }]")
+	viewer := foundApp{name: "org.gnome.Loupe", id: "org.gnome.Loupe", title: "Image Viewer", App: App{Desktop: "org.gnome.Loupe", kind: "desktop", value: "org.gnome.Loupe"}}
+	editor := foundApp{name: "editor", id: "editor", title: "Editor", App: App{Desktop: "editor", kind: "desktop", value: "editor"}}
 	groups := []*group{
-		{names: []string{"a", "b"}, files: []string{"1"}},
-		{names: []string{"c"}, files: []string{"2"}},
-		{names: []string{"b"}, files: []string{"3"}},
+		{names: []string{"a", "b"}, files: []string{"1.md"}, mimes: []string{"text/markdown"}},
+		{names: []string{"c"}, files: []string{"2.png"}, mimes: []string{"image/png"}},
+		{names: []string{"b"}, files: []string{"3.md"}, mimes: []string{"text/markdown"}},
+		{names: []string{"xdg-open"}, files: []string{"4.png", "5.png"}, mimes: []string{"image/png", "image/png"}},
+		{names: []string{"xdg-open"}, files: []string{"6.png"}, mimes: []string{"image/png"}},
+		{names: []string{"xdg-open"}, files: []string{"7.txt"}, mimes: []string{"text/plain"}},
+		{names: []string{"xdg-open"}, files: []string{"8.txt"}, mimes: []string{"text/plain"}},
 	}
-	last := func(names, _ []string) (string, error) { return names[len(names)-1], nil }
-	picked, err := pickAll(groups, last)
+	picks := []choice{
+		{app: foundApp{name: "b", configured: true}},
+		{app: foundApp{name: "c", configured: true}},
+		{app: foundApp{name: "b", configured: true}},
+		{app: viewer},              // enter: opens only
+		{app: viewer, first: true}, // d: saves, as the default
+		{app: editor},
+		{app: editor, save: true}, // o: saves, after the default
+	}
+	i := 0
+	picked, e, err := c.pickAll(groups, func(*group) (choice, error) { i++; return picks[i-1], nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(picked) != 2 || !slices.Equal(picked[0].files, []string{"1", "3"}) || !slices.Equal(picked[1].files, []string{"2"}) {
-		t.Errorf("pickAll() = %v, want 1 and 3 together, then 2", picked)
+	var got []string
+	for _, g := range picked {
+		got = append(got, g.names[0]+": "+strings.Join(g.files, " "))
+	}
+	if want := []string{"b: 1.md 3.md", "c: 2.png", "Loupe: 4.png 5.png 6.png", "editor: 7.txt 8.txt"}; !slices.Equal(got, want) {
+		t.Errorf("pickAll() = %q, want %q", got, want)
+	}
+	// Each once, in a new rule for its type: Loupe first, editor after xdg-open.
+	if len(e.apps) != 2 || e.apps["Loupe"].Desktop != "org.gnome.Loupe" || e.apps["editor"].Desktop != "editor" || len(e.rules) != 0 ||
+		len(e.added[1]) != 2 || !slices.Equal(e.added[1][0].With, []string{"Loupe"}) || !slices.Equal(e.added[1][1].With, []string{"xdg-open", "editor"}) ||
+		!slices.Equal(e.defaults, []string{"Loupe"}) {
+		t.Errorf("pickAll() changes %+v", e)
+	}
+	// Enter alone changes nothing to save.
+	_, e, err = mustParse(t, "").pickAll(groups[3:4], func(*group) (choice, error) { return choice{app: viewer}, nil })
+	if err != nil || len(e.apps)+len(e.rules)+len(e.added) != 0 {
+		t.Errorf("enter on another application: changes %+v, %v, want none", e, err)
+	}
+	if _, ok := c.appNamed("loupe"); !ok {
+		t.Error("the new application must be in the configuration, to open the files")
+	}
+	// Two applications of one name, suggested for two types: the second gets a name of its own.
+	other := foundApp{name: "editor", id: "com.other.editor", title: "Editor", App: App{Desktop: "com.other.editor", kind: "desktop", value: "com.other.editor"}}
+	if k := c.add(other, nil); k == "editor" || c.Apps["editor"].Desktop != "editor" {
+		t.Errorf("add() = %q: it must not replace the application editor", k)
+	}
+	// Two entries may run one program with other arguments: each keeps its own.
+	diff := foundApp{name: "diff", id: "diff", title: "Diff", App: App{Cmd: "vim", Args: []string{"-d"}, kind: "cmd", value: "vim"}}
+	view := foundApp{name: "view", id: "view", title: "View", App: App{Cmd: "vim", Args: []string{"-R"}, kind: "cmd", value: "vim"}}
+	if a, b := c.add(diff, nil), c.add(view, nil); a == b || c.add(diff, nil) != a || !slices.Equal(c.Apps[b].Args, view.Args) {
+		t.Errorf("add() = %q then %q, want two applications", a, b)
+	}
+	_, _, err = c.pickAll(groups, func(*group) (choice, error) { return choice{}, errCancelled })
+	if !errors.Is(err, errCancelled) {
+		t.Errorf("pickAll() = %v, want the cancel", err)
+	}
+}
+
+// TestPickAllShared checks that d on a rule of several types gives the type a rule of its
+// own, before it, and that a later rule still changes at its index in the file.
+func TestPickAllShared(t *testing.T) {
+	const yaml = "apps: { loupe: loupe, nvim: nvim, gimp: gimp }\nrules:\n  - match: [image/jpeg, image/png]\n    with: [loupe]\n  - match: [.md]\n    with: [nvim]\n"
+	c := mustParse(t, yaml)
+	groups := []*group{
+		{names: []string{"loupe"}, files: []string{"a.png"}, mimes: []string{"image/png"}},
+		{names: []string{"nvim"}, files: []string{"b.md"}, mimes: []string{"text/markdown"}},
+	}
+	picks := []choice{{app: foundApp{name: "gimp", configured: true}, first: true}, {app: foundApp{name: "loupe", configured: true}, first: true}}
+	i := 0
+	_, e, err := c.pickAll(groups, func(*group) (choice, error) { i++; return picks[i-1], nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	// d on the default changes nothing, not even a rule of its own.
+	_, none, err := mustParse(t, yaml).pickAll(groups[:1], func(*group) (choice, error) {
+		return choice{app: foundApp{name: "loupe", configured: true}, first: true}, nil
+	})
+	if err != nil || len(none.apps)+len(none.rules)+len(none.added)+len(none.defaults) != 0 {
+		t.Errorf("d on the default: changes %+v, %v, want none", none, err)
+	}
+	got, err := editConfig([]byte(yaml), e)
+	want := "apps: { loupe: loupe, nvim: nvim, gimp: gimp }\nrules:\n  - match: [image/png]\n    with: [gimp, loupe]\n  - match: [image/jpeg, image/png]\n    with: [loupe]\n  - match: [.md]\n    with: [loupe, nvim]\n"
+	if err != nil || string(got) != want {
+		t.Errorf("editConfig() = %v\n%s\nwant\n%s", err, got, want)
+	}
+}
+
+// TestPickAllUntyped checks that d on a file without a type to match says that no rule
+// changed, not that the application is the default.
+func TestPickAllUntyped(t *testing.T) {
+	groups := []*group{{names: []string{"xdg-open"}, files: []string{"LICENSE"}, mimes: []string{""}}}
+	_, e, err := mustParse(t, "apps: { nvim: nvim }").pickAll(groups, func(*group) (choice, error) {
+		return choice{app: foundApp{name: "nvim", configured: true}, first: true}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := save(e, Options{DryRun: true, Err: &out}); err != nil || !strings.Contains(out.String(), "LICENSE: no MIME type") || strings.Contains(out.String(), "default") {
+		t.Errorf("save() = %v, %q, want that no rule changed", err, out.String())
+	}
+}
+
+// TestPickAllUnruled checks that o adds an application of the configuration to the rules of
+// a type that no rule gives it for, and not to apps again.
+func TestPickAllUnruled(t *testing.T) {
+	const yaml = "apps: { loupe: loupe, gimp: gimp }\nrules:\n  - match: [image/png]\n    with: [loupe]\n  - match: [image/jpeg]\n    with: [gimp]\n"
+	groups := []*group{{names: []string{"gimp"}, files: []string{"a.jpg"}, mimes: []string{"image/jpeg"}}}
+	_, e, err := mustParse(t, yaml).pickAll(groups, func(*group) (choice, error) {
+		return choice{app: foundApp{name: "loupe", configured: true, unruled: true}, save: true}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := mustParse(t, yaml)
+	if len(e.apps) != 0 || len(e.rules) != 1 || !slices.Equal(e.rules[1].With, []string{"gimp", "loupe"}) {
+		t.Errorf("pickAll() changes %+v, want loupe after gimp", e)
+	}
+	if out, err := editConfig([]byte(yaml), e); err != nil || len(mustParse(t, string(out)).Apps) != len(c.Apps) {
+		t.Errorf("editConfig() = %v\n%s", err, out)
 	}
 }
 
@@ -867,5 +983,239 @@ func TestWriteRowsAligned(t *testing.T) {
 		if got, want := lipgloss.Width(before), 2+19+2+7+1; got != want {
 			t.Errorf("the value of %q starts at column %d, want %d", line, got, want)
 		}
+	}
+}
+
+// TestAdopt checks where the rules offer a new application: a plain pick keeps the default,
+// first makes it the default, and a MIME glob or * is left alone.
+func TestAdopt(t *testing.T) {
+	const yaml = `
+apps: { nvim: nvim, bat: bat, gone: no-such-command, X: x }
+rules:
+  - match: [text/*]
+    with: [bat]
+  - match: [.md]
+    with: [gone]
+  - match: [text/markdown]
+    with: [nvim, bat]
+`
+	installed := func(n string) bool { return n != "gone" }
+	for _, tt := range []struct {
+		name, mime, base string
+		first            bool
+		index            int
+		with             string // of the rule at index
+		candidates       string
+	}{
+		{"after the default, in its rule", "text/markdown", "a.md", false, 2, "nvim bat X", "nvim bat X xdg-open"},
+		{"first, in the best rule, though not installed", "text/markdown", "a.md", true, 1, "X gone", "X nvim bat xdg-open"},
+		{"not in a glob: a rule for the type", "text/plain", "a.txt", false, 3, "bat X", "bat X xdg-open"},
+		{"first, not in a glob either", "text/plain", "a.txt", true, 3, "X", "X bat xdg-open"},
+		{"no rule: after xdg-open", "image/png", "a.png", false, 3, "xdg-open X", "xdg-open X"},
+		{"no type: by extension", "", "a.PNG", true, 3, "X", "X xdg-open"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := mustParse(t, yaml)
+			def := c.candidates(tt.mime, tt.base, installed)[0]
+			i := c.adopt(tt.mime, tt.base, "X", def, tt.first)
+			if i != tt.index || strings.Join(c.Rules[i].With, " ") != tt.with {
+				t.Errorf("adopt() = rule %d with %v, want rule %d with %s", i, c.Rules[i].With, tt.index, tt.with)
+			}
+			if got := strings.Join(c.candidates(tt.mime, tt.base, installed), " "); got != tt.candidates {
+				t.Errorf("candidates = %s, want %s", got, tt.candidates)
+			}
+			if c.Rules[len(c.Rules)-1].With[0] != "xdg-open" {
+				t.Error("the rule of xdg-open must stay last")
+			}
+		})
+	}
+	// A rule for other types too: the type gets a rule of its own, before it.
+	for _, tt := range []struct {
+		first bool
+		with  string
+	}{{true, "X loupe"}, {false, "loupe X"}} {
+		c := mustParse(t, "apps: { loupe: loupe, X: x }\nrules:\n  - match: [image/jpeg, image/png]\n    with: [loupe]\n")
+		i := c.adopt("image/png", "a.png", "X", "loupe", tt.first)
+		if i != 0 || strings.Join(c.Rules[0].Match, " ") != "image/png" || strings.Join(c.Rules[0].With, " ") != tt.with || strings.Join(c.Rules[1].With, " ") != "loupe" {
+			t.Errorf("adopt() of a shared rule = %d, rules %v, want image/png with %s before it", i, c.Rules, tt.with)
+		}
+		if c.adopt("image/png", "b.png", "X", "loupe", tt.first); len(c.Rules) != 3 {
+			t.Errorf("adopt() again = rules %v: the rule of the type takes it now", c.Rules)
+		}
+	}
+	// A MIME glob or * next to the type matches other files too: the same.
+	for match, own := range map[string]string{"[.md, text/*]": ".md", "[text/markdown, '*']": "text/markdown"} {
+		c := mustParse(t, "apps: { nvim: nvim, X: x }\nrules: [{ match: "+match+", with: [nvim] }]")
+		c.adopt("text/markdown", "a.md", "X", "nvim", true)
+		if len(c.Rules) != 3 || !slices.Equal(c.Rules[0].Match, []string{own}) || !slices.Equal(c.Rules[1].With, []string{"nvim"}) {
+			t.Errorf("adopt() of %s = rules %v, want %s alone before it", match, c.Rules, own)
+		}
+	}
+	// A rule whose patterns all match the file is its own.
+	if c := mustParse(t, "apps: { X: x }\nrules: [{ match: [text/markdown, .md], with: [xdg-open] }]"); c.adopt("text/markdown", "a.md", "X", "xdg-open", true) != 0 || len(c.Rules) != 2 {
+		t.Errorf("adopt() split a rule that matches only the file: %v", c.Rules)
+	}
+	for _, base := range []string{"Makefile", "a.*", "a.[md]", "a.m?", `a.\*`} {
+		if c := mustParse(t, yaml); c.adopt("", base, "X", "bat", false) != -1 {
+			t.Errorf("adopt(%q) without a type, nor a plain extension, must change nothing", base)
+		}
+	}
+}
+
+// TestEditConfig checks that the rules change in their own style, and nothing else does.
+func TestEditConfig(t *testing.T) {
+	x := map[string]App{"X": {GUI: "x", kind: "gui", value: "x"}}
+	for _, tt := range []struct {
+		name, in string
+		rules    map[int]Rule
+		added    map[int][]Rule
+		want     string
+	}{
+		{
+			"flow list, alias kept",
+			"apps:\n  nvim: { cmd: nvim, alias: vi }\n\nrules:\n  - match: [.md] # notes\n    with: [vi] # editor\n",
+			map[int]Rule{0: {Match: []string{".md"}, With: []string{"X", "nvim"}}},
+			nil,
+			"apps:\n  nvim: { cmd: nvim, alias: vi }\n  X:\n    gui: x\n\nrules:\n  - match: [.md] # notes\n    with: [X, vi] # editor\n",
+		},
+		{
+			"block list",
+			"apps: { nvim: nvim }\nrules:\n  - match: [.md]\n    with:\n      - nvim\n",
+			map[int]Rule{0: {Match: []string{".md"}, With: []string{"nvim", "X"}}},
+			nil,
+			"apps: { nvim: nvim }\nrules:\n  - match: [.md]\n    with:\n      - nvim\n      - X\n",
+		},
+		{
+			"block list, comments kept",
+			"apps: { bat: bat, nvim: nvim }\nrules:\n  - match: [.md]\n    with:\n      - nvim # editor\n      # pager\n      - bat\n",
+			map[int]Rule{0: {Match: []string{".md"}, With: []string{"X", "nvim", "bat"}}},
+			nil,
+			"apps: { bat: bat, nvim: nvim }\nrules:\n  - match: [.md]\n    with:\n      - X\n      - nvim # editor\n      # pager\n      - bat\n",
+		},
+		{
+			"flow list, quotes in the names",
+			"apps:\n  Dan's App: dan\n  a]b: ab\nrules:\n  - match: [.md]\n    with: [Dan's App, 'a]b'] # it's here\n",
+			map[int]Rule{0: {Match: []string{".md"}, With: []string{"Dan's App", "a]b", "X"}}},
+			nil,
+			"apps:\n  Dan's App: dan\n  a]b: ab\n  X:\n    gui: x\nrules:\n  - match: [.md]\n    with: [Dan's App, 'a]b', X] # it's here\n",
+		},
+		{
+			"new rule, wide dashes",
+			"apps: { nvim: nvim }\nrules:\n  -   match: [.md]\n      with: [nvim]\n",
+			nil,
+			map[int][]Rule{0: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
+			"apps: { nvim: nvim }\nrules:\n  - match: [text/plain]\n    with: [X]\n  -   match: [.md]\n      with: [nvim]\n",
+		},
+		{
+			"new rule, after a dash alone",
+			"apps: { nvim: nvim }\nrules:\n-\n match: [.md]\n with: [nvim]\n",
+			nil,
+			map[int][]Rule{1: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
+			"apps: { nvim: nvim }\nrules:\n-\n match: [.md]\n with: [nvim]\n- match: [text/plain]\n  with: [X]\n",
+		},
+		{
+			"folded list, short again",
+			"apps: { nvim: nvim }\nrules:\n  - match: [.md]\n    with:\n      [\n        nvim,\n      ]\n# end\n",
+			map[int]Rule{0: {Match: []string{".md"}, With: []string{"X", "nvim"}}},
+			nil,
+			"apps: { nvim: nvim }\nrules:\n  - match: [.md]\n    with: [X, nvim]\n# end\n",
+		},
+		{
+			"long list, folded",
+			"apps: { " + strings.Repeat("y", 70) + ": y, nvim: nvim }\nrules:\n  - match: [.md]\n    with: [nvim]\n",
+			map[int]Rule{0: {Match: []string{".md"}, With: []string{"nvim", "X", strings.Repeat("y", 70)}}},
+			nil,
+			"apps: { " + strings.Repeat("y", 70) + ": y, nvim: nvim }\nrules:\n  - match: [.md]\n    with:\n      [\n        nvim,\n        X,\n        " + strings.Repeat("y", 70) + ",\n      ]\n",
+		},
+		{
+			"new rule, at the end of rules",
+			"apps: { nvim: nvim }\nrules:\n- match: [.md]\n  with: [nvim]\n\n# the end\n",
+			nil,
+			map[int][]Rule{1: {{Match: []string{"text/plain"}, With: []string{"nvim", "X"}}}},
+			"apps: { nvim: nvim }\nrules:\n- match: [.md]\n  with: [nvim]\n- match: [text/plain]\n  with: [nvim, X]\n\n# the end\n",
+		},
+		{
+			"new rule, without rules",
+			"apps: { nvim: nvim }",
+			nil,
+			map[int][]Rule{0: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
+			"apps: { nvim: nvim }\nrules:\n  - match: [text/plain]\n    with: [X]\n",
+		},
+		{
+			"new rule, empty rules",
+			"rules: []\napps: { nvim: nvim }\n",
+			nil,
+			map[int][]Rule{0: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
+			"rules:\n  - match: [text/plain]\n    with: [X]\napps: { nvim: nvim }\n",
+		},
+		{
+			"new rule, before a rule, and its comment",
+			"apps: { nvim: nvim }\nrules:\n  - match: [.md]\n    with: [nvim]\n\n  # images\n  - match: [image/png, image/jpeg]\n    with: [nvim]\n",
+			map[int]Rule{0: {Match: []string{".md"}, With: []string{"nvim", "X"}}},
+			map[int][]Rule{1: {{Match: []string{"image/png"}, With: []string{"X", "nvim"}}}, 2: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
+			"apps: { nvim: nvim }\nrules:\n  - match: [.md]\n    with: [nvim, X]\n  - match: [image/png]\n    with: [X, nvim]\n\n  # images\n  - match: [image/png, image/jpeg]\n    with: [nvim]\n  - match: [text/plain]\n    with: [X]\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			apps := x
+			if !strings.Contains(tt.in, "apps:\n") {
+				apps = nil // a flow apps takes none
+				tt.want = strings.Replace(tt.want, "nvim: nvim }", "nvim: nvim, X: { gui: x } }", 1)
+				tt.in = strings.Replace(tt.in, "nvim: nvim }", "nvim: nvim, X: { gui: x } }", 1)
+			}
+			got, err := editConfig([]byte(tt.in), configEdit{apps: apps, rules: tt.rules, added: tt.added})
+			if err != nil || string(got) != tt.want {
+				t.Errorf("editConfig() = %v\n%s\nwant\n%s", err, got, tt.want)
+			}
+		})
+	}
+	_, err := editConfig([]byte("apps: { nvim: nvim }\nrules: [{ match: [.md], with: [nvim] }]\n"), configEdit{added: map[int][]Rule{1: {{Match: []string{"text/plain"}, With: []string{"nvim"}}}}})
+	if err == nil || !strings.Contains(err.Error(), "Add a rule that matches text/plain, with nvim") {
+		t.Errorf("editConfig() of a flow rules = %v, want what to write by hand", err)
+	}
+	for _, list := range []string{"[\n      nvim, # editor\n    ]", "# the best\n      [nvim]"} {
+		_, err := editConfig([]byte("apps: { nvim: nvim, bat: bat }\nrules:\n  - match: [.md]\n    with: "+list+"\n"), configEdit{rules: map[int]Rule{0: {Match: []string{".md"}, With: []string{"nvim", "bat"}}}})
+		if err == nil || !strings.Contains(err.Error(), "Set the with of rule 1 to nvim, bat") {
+			t.Errorf("editConfig() of %q = %v, want what to write by hand: its comment would go", list, err)
+		}
+	}
+}
+
+// TestSavePick checks that a pick writes its changes to the configuration, but in a dry run.
+func TestSavePick(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	path := filepath.Join(dir, "ouvrir", "config.yaml")
+	const yaml = "apps:\n  nvim: { cmd: nvim, alias: vi }\n\nrules:\n  - match: [text/markdown]\n    with: [vi]\n"
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := mustParse(t, yaml)
+	ghostwriter := foundApp{name: "org.kde.ghostwriter", id: "org.kde.ghostwriter", App: App{Flatpak: "org.kde.ghostwriter", kind: "flatpak", value: "org.kde.ghostwriter"}}
+	g := &group{names: []string{"nvim"}, files: []string{"a.md"}, mimes: []string{"text/markdown"}}
+	_, e, err := c.pickAll([]*group{g}, func(*group) (choice, error) { return choice{app: ghostwriter, save: true, first: true}, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := save(e, Options{DryRun: true, Err: &out}); err != nil || readFile(t, path) != yaml || !strings.Contains(out.String(), "would update") {
+		t.Errorf("dry run: %v, %q, the file must stay as it is", err, out.String())
+	}
+	out.Reset()
+	if err := save(e, Options{Err: &out}); err != nil || !strings.Contains(out.String(), "added ghostwriter; ghostwriter is the default") {
+		t.Fatalf("save() = %v, %q", err, out.String())
+	}
+	want := "apps:\n  nvim: { cmd: nvim, alias: vi }\n  ghostwriter:\n    flatpak: org.kde.ghostwriter\n\nrules:\n  - match: [text/markdown]\n    with: [ghostwriter, vi]\n"
+	if got := readFile(t, path); got != want {
+		t.Errorf("config =\n%s\nwant\n%s", got, want)
+	}
+	// The rule edited by hand during the pick: writing the with read before would lose bat.
+	e = configEdit{rules: map[int]Rule{0: {Match: []string{"text/markdown"}, With: []string{"nvim"}}}, base: mustParse(t, yaml).Rules}
+	edited := strings.Replace(strings.Replace(yaml, "with: [vi]", "with: [vi, bat]", 1), "alias: vi }\n", "alias: vi }\n  bat: bat\n", 1)
+	if _, err := editConfig([]byte(edited), e); err == nil {
+		t.Error("editConfig() of rules changed since must fail: it would drop bat")
 	}
 }

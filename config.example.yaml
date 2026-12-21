@@ -36,3 +36,8 @@ rules:
     with: [papers]
   - match: [application/zip]
     with: [zip-list]
+
+# How the commands work, by command: every setting is optional.
+settings:
+  pick:
+    suggestions: true # also offer installed applications that no rule gives

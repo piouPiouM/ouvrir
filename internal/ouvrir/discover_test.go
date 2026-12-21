@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image/color"
+	"io"
 	"maps"
 	"math"
 	"os"
@@ -177,6 +178,64 @@ func TestScan(t *testing.T) {
 	}
 }
 
+// TestOthersHere checks that the pick offers the terminal applications of the configuration
+// in a terminal, even when no new one can open.
+func TestOthersHere(t *testing.T) {
+	fakeMachine(t, map[string]string{"vim": "", "xdg-open": ""}, map[string]string{
+		"system/applications/vim.desktop": entry("Name=Vim\nExec=vim %F\nTerminal=true"),
+	})
+	c := mustParse(t, "apps: { vim: vim }")
+	c.here = true
+	if got := names(c.clone().others(nil, nil)); !slices.Equal(got, []string{"vim"}) {
+		t.Errorf("others() = %q, want vim", got)
+	}
+}
+
+// TestSuggestions checks that the pick suggests the applications for the type, by their
+// entry or the mimeapps.list files, and that a then shows those that open other files.
+func TestSuggestions(t *testing.T) {
+	fakeMachine(t, map[string]string{"tool": "", "loupe": "", "gio": "", "xdg-open": ""}, map[string]string{
+		"system/applications/org.gnome.Loupe.desktop": entry("Name=Image Viewer\nExec=loupe %U\nMimeType=image/png;image/jpeg;"),
+		"system/applications/viewer.desktop":          entry("Name=Viewer\nExec=tool %f"),
+		"system/applications/editor.desktop":          entry("Name=Editor\nExec=tool --edit %F\nMimeType=text/plain;"),
+		"system/applications/hidden.desktop":          entry("Name=Hidden\nExec=tool %f\nNoDisplay=true\nMimeType=image/png;"),
+		"system/applications/settings.desktop":        entry("Name=Settings\nExec=tool"),
+		"system/applications/paint.desktop":           entry("Name=Paint\nExec=tool --paint %f\nMimeType=image/png;"),
+		".config/mimeapps.list":                       "[Added Associations]\nimage/png=viewer.desktop;\n[Removed Associations]\nimage/png=paint.desktop;\n",
+	})
+	c := mustParse(t, "apps: { loupe: { gui: loupe } }") // the same program as org.gnome.Loupe
+	suggested := c.suggestions("image/png")
+	if got := names(suggested); !slices.Equal(got, []string{"loupe", "viewer"}) || !suggested[0].unruled || suggested[0].kind != "gui" {
+		t.Errorf("suggestions(image/png) = %+v, want loupe as configured, and viewer", suggested)
+	}
+	if got := names(c.others([]string{"loupe"}, nil)); slices.Contains(got, "loupe") {
+		t.Errorf("others() = %q, want no loupe: the rules give it", got)
+	}
+	// A rule may give it for some files of a type only.
+	c = mustParse(t, "apps: { loupe: { gui: loupe } }\nrules: [{ match: [.png], with: [loupe] }]")
+	groups, err := c.group([]string{"a.png", "b"}, true, func(string) string { return "image/png" }, c.suggestions, io.Discard)
+	if err != nil || len(groups) != 2 || !slices.Equal(names(groups[0].suggested), []string{"viewer"}) || !slices.Equal(names(groups[1].suggested), []string{"loupe", "viewer"}) {
+		t.Errorf("group() = %+v, %v, want loupe suggested for b only", groups, err)
+	}
+	c = mustParse(t, "")
+	suggested = c.suggestions("image/png")
+	if got := names(suggested); !slices.Equal(got, []string{"org.gnome.Loupe", "viewer"}) {
+		t.Errorf("suggestions(image/png) = %q, want Loupe and viewer", got)
+	}
+	if got := names(c.others(nil, suggested)); !slices.Equal(got, []string{"editor", "paint"}) {
+		t.Errorf("others() = %q, want editor and paint: they open files, and are not suggested", got)
+	}
+	// An application picked for some files is still on offer for the next ones.
+	asRead := c.clone()
+	c.add(suggested[1], nil)
+	if got := names(asRead.others(nil, nil)); !slices.Contains(got, "viewer") {
+		t.Errorf("others() after a pick of viewer = %q, want it still there", got)
+	}
+	if got := c.suggestions(""); got != nil {
+		t.Errorf("suggestions() without a type = %q", names(got))
+	}
+}
+
 func TestShortID(t *testing.T) {
 	for id, want := range map[string]string{
 		"org.gnome.Maps":                 "Maps",
@@ -332,6 +391,9 @@ func TestPickList(t *testing.T) {
 	if l := press("enter"); !l.closed || l.cancelled || l.rows[l.cursor].name != "Viewer" {
 		t.Errorf("picked %q, closed = %v, want Viewer", l.rows[l.cursor].name, l.closed)
 	}
+	if l := press("d"); l.first {
+		t.Error("a key typed after enter, before the list quits, must change nothing")
+	}
 	// Many files and rows fit a short terminal.
 	var many []foundApp
 	for i := range 30 {
@@ -346,6 +408,55 @@ func TestPickList(t *testing.T) {
 	press("/", "z", "enter")
 	if l := press("enter"); l.closed {
 		t.Error("enter without a row must not close the pick")
+	}
+	if l := press("esc", "a"); l.showAll || strings.Contains(l.View().Content, "a show") {
+		t.Error("without suggestions, a does nothing")
+	}
+
+	// The suggestions follow, and a finds the other applications once.
+	suggested := foundApp{name: "org.kde.ghostwriter", id: "org.kde.ghostwriter", title: "Ghostwriter", opensFiles: true, App: App{kind: "flatpak", value: "org.kde.ghostwriter"}}
+	other := foundApp{name: "org.gnome.Loupe", id: "org.gnome.Loupe", title: "Image Viewer", opensFiles: true, other: true, App: App{kind: "desktop", value: "org.gnome.Loupe"}}
+	l := newPickList(append(slices.Clone(apps), suggested), []string{"notes.md"})
+	runs := 0
+	l.more = func() []foundApp { runs++; return []foundApp{other} }
+	m = l
+	if view := m.View().Content; !strings.Contains(view, "not in config") || !strings.Contains(view, "a show the other applications") {
+		t.Errorf("view lacks the suggestion or the a key:\n%s", view)
+	}
+	long := suggested
+	long.value = strings.Repeat("long ", 30)
+	narrow := newPickList([]foundApp{long}, []string{"notes.md"})
+	narrow.more, narrow.width = l.more, 80
+	if view := narrow.View().Content; !strings.Contains(view, "not in config") {
+		t.Errorf("a long command hides the tag:\n%s", view)
+	}
+	var cmd tea.Cmd
+	m, cmd = m.Update(keyPress("a"))
+	if cmd == nil || !strings.Contains(m.View().Content, "finding the other applications") {
+		t.Fatal("a must find the other applications")
+	}
+	m, _ = m.Update(cmd())
+	if got := names(m.(appList).rows); !slices.Equal(got, []string{"nvim", "Viewer", "bat", "org.kde.ghostwriter", "org.gnome.Loupe"}) {
+		t.Errorf("rows after a = %q", got)
+	}
+	if l := press("a"); len(l.rows) != 4 || !strings.Contains(l.View().Content, "a show 1 other applications") {
+		t.Errorf("a again hides the other applications: rows = %q", names(l.rows))
+	}
+	if m, cmd = m.Update(keyPress("a")); cmd != nil || runs != 1 {
+		t.Error("the other applications are found once")
+	}
+	if !strings.Contains(press("G").View().Content, "o open, add to the configuration") {
+		t.Error("o must show on another application")
+	}
+	for k, want := range map[string][2]bool{"enter": {false, false}, "o": {true, false}, "d": {false, true}} {
+		l := m.(appList)
+		l.closed = false
+		if l, _ := l.press(keyPress(k)); !l.(appList).closed || l.(appList).save != want[0] || l.(appList).first != want[1] {
+			t.Errorf("%s: closed, save, first = %v, %v, %v, want true, %v, %v", k, l.(appList).closed, l.(appList).save, l.(appList).first, want[0], want[1])
+		}
+	}
+	if strings.Contains(press("g").View().Content, "o open") {
+		t.Error("o must not show on an application of the configuration")
 	}
 }
 

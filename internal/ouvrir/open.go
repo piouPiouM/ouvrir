@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -70,13 +72,25 @@ func Open(files []string, pick bool, o Options) error {
 		return err
 	}
 	c.here = o.Terminal.here()
-	groups, err := c.group(files, pick, mimeType, o.Err)
+	var suggest func(mime string) []foundApp
+	if pick && c.Settings.suggests() {
+		suggest = c.suggestions
+	}
+	groups, err := c.group(files, pick, mimeType, suggest, o.Err)
 	if err != nil {
 		return err
 	}
 	if pick {
-		if groups, err = pickAll(groups, c.pick); err != nil {
+		var e configEdit
+		// Each pick offers from the configuration as read: pickAll adds the picked ones to c.
+		if groups, e, err = c.pickAll(groups, c.clone().pick); err != nil {
 			return err
+		}
+		if err := save(e, o); err != nil {
+			// The picked applications are in c: the files still open with them.
+			if _, err := fmt.Fprintf(o.Err, "ouvrir: %v\n", err); err != nil {
+				return err
+			}
 		}
 	}
 	return c.open(groups, o)
@@ -120,14 +134,56 @@ func (c *Config) open(groups []*group, o Options) error {
 	return runAll(c.launchesAtOnce(groups, windows), o)
 }
 
+// choice is the application picked for files: one of the configuration, or another one.
+// save adds another one to the configuration; first makes it the default of their type,
+// and saves it.
+type choice struct {
+	app         foundApp
+	save, first bool
+}
+
 // pickAll asks for the application of each group, and gathers the files of those that get
-// the same one. Each group returned has one name.
-func pickAll(groups []*group, pick func(names, files []string) (string, error)) ([]*group, error) {
+// the same one. Each group returned has one name. Another application joins c, and with
+// save, the rules of the type of its files; first makes it their default. It returns the
+// changes to save too, for the configuration file: nothing changes before the last pick.
+func (c *Config) pickAll(groups []*group, pick func(*group) (choice, error)) ([]*group, configEdit, error) {
+	e := configEdit{apps: map[string]App{}, rules: map[int]Rule{}, added: map[int][]Rule{}, base: slices.Clone(c.Rules)}
+	from := make([]int, len(c.Rules)) // the index in e.base of each rule of c, -1 for a new one
+	for i := range from {
+		from[i] = i
+	}
 	var picked []*group
 	for _, g := range groups {
-		name, err := pick(g.names, g.files)
+		ch, err := pick(g)
 		if err != nil {
-			return nil, err
+			return nil, e, err
+		}
+		name := ch.app.name
+		if !ch.app.configured {
+			apps := e.apps
+			if !ch.save && !ch.first {
+				apps = nil // to open the files only
+			}
+			name = c.add(ch.app, apps)
+		}
+		first := ch.first && name != g.names[0] // the default already: nothing to change
+		if (!ch.app.configured || ch.app.unruled) && ch.save || first {
+			ruled := false
+			for k, f := range g.files {
+				n := len(c.Rules)
+				i := c.adopt(g.mimes[k], filepath.Base(f), name, g.names[0], first)
+				if i < 0 {
+					e.untyped = append(e.untyped, f)
+					continue
+				}
+				ruled = true
+				if len(c.Rules) > n {
+					from = slices.Insert(from, i, -1)
+				}
+			}
+			if first && ruled {
+				e.defaults = append(e.defaults, name)
+			}
 		}
 		i := slices.IndexFunc(picked, func(p *group) bool { return p.names[0] == name })
 		if i < 0 {
@@ -136,7 +192,86 @@ func pickAll(groups []*group, pick func(names, files []string) (string, error)) 
 		}
 		picked[i].files = append(picked[i].files, g.files...)
 	}
-	return picked, nil
+	for i, r := range c.Rules {
+		switch j := from[i]; {
+		case j < 0: // before the next rule of e.base: the last one, of ouvrir, is there
+			next := i + slices.IndexFunc(from[i:], func(j int) bool { return j >= 0 })
+			e.added[from[next]] = append(e.added[from[next]], r)
+		case !slices.Equal(r.With, e.base[j].With):
+			e.rules[j] = r
+		}
+	}
+	return picked, e, nil
+}
+
+// add puts the application a in c under a key of its own, and in apps unless nil, and
+// returns the key. One already added keeps its key.
+func (c *Config) add(a foundApp, apps map[string]App) string {
+	key := ""
+	for k, b := range c.Apps { // a is not in the configuration: one there is an added one
+		if reflect.DeepEqual(b, a.App) { // the arguments too: another entry may run the same program
+			key = k
+		}
+	}
+	if key == "" {
+		for k := range c.keyed([]foundApp{a}) {
+			key = k
+		}
+		// Its name was free before the earlier picks: one of them may have taken it since.
+		for _, taken := c.appNamed(key); taken; _, taken = c.appNamed(key) {
+			key += "-" + a.kind
+		}
+		c.Apps[key] = a.App
+		c.names[strings.ToLower(key)] = key
+	}
+	if apps != nil {
+		apps[key] = c.Apps[key]
+	}
+	return key
+}
+
+// save writes the change e to the configuration file, but in a dry run, and says so.
+func save(e configEdit, o Options) error {
+	for _, f := range e.untyped {
+		if _, err := fmt.Fprintf(o.Err, "ouvrir: %s: no MIME type nor extension for a rule to match: no rule changed for it\n", shown(f)); err != nil {
+			return err
+		}
+	}
+	if len(e.apps)+len(e.rules)+len(e.added) == 0 {
+		return nil
+	}
+	path, err := ConfigPath()
+	if err != nil {
+		return err
+	}
+	var what []string
+	if len(e.apps) > 0 {
+		keys := slices.Sorted(maps.Keys(e.apps))
+		for i, k := range keys {
+			keys[i] = shown(k)
+		}
+		what = append(what, "added "+strings.Join(keys, ", "))
+	}
+	for _, n := range slices.Compact(e.defaults) {
+		what = append(what, shown(n)+" is the default")
+	}
+	if len(what) == 0 {
+		what = append(what, "rules changed")
+	}
+	if o.DryRun {
+		_, err := fmt.Fprintf(o.Err, "Without -n, would update %s: %s\n", path, strings.Join(what, "; "))
+		return err
+	}
+	backup, err := editFile(path, e)
+	if err != nil {
+		return err
+	}
+	msg := fmt.Sprintf("Updated %s: %s\n", path, strings.Join(what, "; "))
+	if backup != "" {
+		msg += fmt.Sprintf("The previous file is %s\n", backup)
+	}
+	_, err = fmt.Fprint(o.Err, msg)
+	return err
 }
 
 // launchesAtOnce returns the runs that open each group with the first of its names, those
@@ -207,34 +342,45 @@ func load() (*Config, error) {
 
 // group is files that open with the same application, after the same pick.
 type group struct {
-	names []string // the installed applications, default first
-	files []string
+	names     []string   // the installed applications, default first
+	suggested []foundApp // the pick: installed applications for the type that no rule gives
+	files     []string
+	mimes     []string // the MIME type of each file
 }
 
 // group gathers the files by default application, or by list of applications when
-// picking, in the order of the files. mimeOf gives the MIME type of a file; warn gets
-// the warnings.
-func (c *Config) group(files []string, byList bool, mimeOf func(string) string, warn io.Writer) ([]*group, error) {
+// picking, in the order of the files. mimeOf gives the MIME type of a file; suggest, when
+// not nil, the applications to suggest for a type; warn gets the warnings.
+func (c *Config) group(files []string, byList bool, mimeOf func(string) string, suggest func(string) []foundApp, warn io.Writer) ([]*group, error) {
 	mimes := mapParallel(files, mimeOf)
 	var groups []*group
 	byKey := map[string]*group{}
+	suggested := map[string][]foundApp{} // by MIME type
 	for i, f := range files {
 		warnMissing(f, warn)
 		names := c.candidates(mimes[i], filepath.Base(f), c.installed)
 		if len(names) == 0 {
 			return nil, fmt.Errorf("%s: no installed application, not even xdg-open", shown(f))
 		}
+		if _, ok := suggested[mimes[i]]; !ok && suggest != nil {
+			suggested[mimes[i]] = suggest(mimes[i])
+		}
+		offered := without(suggested[mimes[i]], names) // the rules may differ within a type
 		key := names[0]
 		if byList {
-			key = strings.Join(names, "\n")
+			key = strings.Join(names, "\n") + "\n"
+			for _, a := range offered {
+				key += "\n" + a.name
+			}
 		}
 		g := byKey[key]
 		if g == nil {
-			g = &group{names: names}
+			g = &group{names: names, suggested: offered}
 			byKey[key] = g
 			groups = append(groups, g)
 		}
 		g.files = append(g.files, f)
+		g.mimes = append(g.mimes, mimes[i])
 	}
 	return groups, nil
 }
