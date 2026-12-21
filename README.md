@@ -153,15 +153,14 @@ A new terminal closes when its application exits. For a command that prints and 
 a pager to read its output: `unzip -l %f | less`.
 
 Called from outside a terminal (a keybinding, a file manager), `ouvrir` opens a new
-terminal for every terminal application. `ouvrir` counts as called from a terminal only
-when it runs in the foreground of that terminal, so a compositor keybinding started from a
-VT login gets a new terminal too. `--terminal here` or `--terminal new` forces either.
+terminal for every terminal application. `--terminal here` or `--terminal new` forces
+either.
 
 `ouvrir --app` opens the files with one application of the [configuration](#applications),
 by name or alias, case ignored, whatever their type:
 
 ```sh
-ouvrir --app GIMP photo.jpg
+ouvrir --app gimp photo.jpg
 ```
 
 `ouvrir` opens files, not URLs.
@@ -174,19 +173,9 @@ ouvrir --app GIMP photo.jpg
 
 `ouvrir pick` lists the installed applications that the [rules](#rules) configure for the
 type of the files, the default first, with their kind and command. Then come the other
-installed applications that open the type, as their desktop entries and the `mimeapps.list`
-files say: `not in config` tags those missing from the configuration, `not in rules` those
-in `apps` that no rule gives for the files. `a` shows those that open other types too.
-
-`enter` opens the files with one of these, and leaves the configuration as it is. `o`
-also adds it to `apps` when missing, and to the rule that gives the files their default, after it: the
-default stays. `d` makes the picked application the default instead, first in the best
-rule for the files, one of the configuration too. A rule for a MIME glob (`text/*`) or `*`
-would offer it for more types: a rule for the type of the files gets it instead. So does a
-rule that matches other types too, such as `[image/jpeg, image/png]`: a rule for
-`image/png` alone goes before it, and the other types keep their default. The previous file
-is kept as `config.yaml.<date>.bak`. To stop the suggestions, set
-`suggestions: false` under [`settings.pick`](#settings).
+installed applications that open the type: `not in config` tags those missing from the
+configuration, `not in rules` those in `apps` that no rule gives for the files. `a` shows
+those that open other types too.
 
 With several files, those that offer the same applications, such as two PNG images, share
 one pick. Files that offer a different list get a pick of their own. Nothing opens before
@@ -244,13 +233,21 @@ apps:
   ghostwriter: { desktop: org.kde.ghostwriter }
   obsidian:
     appimage: ~/AppImages/obsidian.appimage
-    args: [--no-sandbox]
+    args:
+      - --no-sandbox
 
 rules:
-  - match: [.md, text/markdown]
-    with: [nvim, ghostwriter, obsidian]        # the default first
-  - match: [application/zip]
-    with: [zip-list]
+  - match:
+      - .md
+      - text/markdown
+    with:                                      # the default first
+      - nvim
+      - ghostwriter
+      - obsidian
+  - match:
+      - application/zip
+    with:
+      - zip-list
 ```
 
 Without a configuration file, every file opens with `xdg-open`.
@@ -357,12 +354,10 @@ The kind depends on how the application was installed: firefox is
 select to `apps`. Then name the new ones in a [rule](#rules): an application without a rule
 opens nothing.
 
-Those already there are selected, and tagged `in config`. Untick one to remove it: from
-`apps`, from the `with` lists, and the rules left without any application go too. The list
-marks it `[✗]` and counts the removals; `ouvrir` asks before writing them, unless
-`removeWithoutConfirmation` is `true` under [`settings.scan`](#settings). No keeps them,
-and still adds the applications selected; `esc` cancels both. An application
-of the configuration that the scan does not find, such as a terminal program, stays.
+Those already there are selected, and tagged `in config`. Untick one to remove it from the
+configuration, its rules included. `ouvrir` asks before removing anything, unless
+`removeWithoutConfirmation` is `true` under [`settings.scan`](#settings). Applications the
+scan does not list, such as terminal programs, stay.
 
 | Key             | Action                                      |
 | --------------- | ------------------------------------------- |
@@ -386,16 +381,9 @@ of the configuration that the scan does not find, such as a terminal program, st
 
 ### From the system defaults
 
-`ouvrir init` writes the configuration from the default applications of the system:
-the `mimeapps.list` files that `xdg-mime default` and file managers write, desktop
-specific ones first. Each installed desktop entry becomes a `desktop` application, under
-its name in the menus, and each list of applications a rule with the MIME types that use
-it, defaults then added associations. Applications with the same name get their desktop ID
-after it, as in `Text Editor (org.gnome.TextEditor)`. An application whose name is more
-than one word also gets a lowercase `alias`, which the rules use: the last part of its
-desktop ID (`loupe` for `org.gnome.Loupe`), or the whole ID when two would share it. A
-one-word name (`Firefox`) needs none: names ignore case. URL
-schemes (`x-scheme-handler/*`) and volume types (`x-content/*`) are left out.
+`ouvrir init` writes the configuration from the default applications of the system, the
+ones your file manager uses. Each application gets its name in the menus, and a short
+`alias` when that name is more than one word, such as `loupe` for Image Viewer.
 
 ```sh
 ouvrir init -n | less        # preview the configuration
@@ -410,18 +398,26 @@ file, kept as a dated `.bak` too. Without a terminal, `init` needs `--yes`.
 
 ### Shell tokens
 
-In `shell` commands, `%F` is all the files, and `%f` one file, in one run per file.
-`%U` and `%u` are the URL forms of these tokens in `.desktop` `Exec` lines: `ouvrir`
-passes files only, so they work as `%F` and `%f`. Quoted tokens (`"%f"`, `'%F'`) work
-too. The files reach `sh` as arguments, never pasted into the command, so any file
-name is safe. A command that uses `$` without tokens gets no files appended: use `"$@"`.
+In `shell` commands, these tokens stand for the files:
+
+| Token | Stands for    | Runs          |
+| ----- | ------------- | ------------- |
+| `%F`  | all the files | once          |
+| `%f`  | one file      | once per file |
+
+Quoted tokens (`"%f"`, `'%F'`) work too. Any file name is safe. A command that uses `$`
+without tokens gets no files appended: use `"$@"`.
+
+> [!NOTE]
+> `%U` and `%u` come from the `Exec` lines of `.desktop` entries, where they stand for URLs.
+> `ouvrir` opens files only, so it supports them as `%F` and `%f`: a command copied from a
+> desktop entry works as it is.
 
 ## Shell completion
 
 `ouvrir completion SHELL` prints the completion script of bash, zsh, fish or
-powershell. It completes the commands, their flags, and file names; the names and aliases
-of the configuration after `--app`, `auto`, `here` and `new` after `--terminal`, and the
-installed applications after `info app`. Install it once per user, then open a new shell:
+powershell. It completes the commands, their flags, and file names. Install it once per
+user, then open a new shell:
 
 ```sh
 # bash (needs the bash-completion package)
@@ -609,12 +605,9 @@ none, the applications that need one are not offered: `ouvrir check` marks them 
 | `xdg-open`, the last resort                | `xdg-open` (xdg-utils), `gio open`, `kde-open`, `kde-open5`                                                                         |
 | a terminal application, outside a terminal | `xdg-terminal-exec`, `$TERMINAL -e`, `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal`, `mate-terminal`, `xterm` |
 
-Some tools are left out on purpose, because they can run a file instead of opening it:
-
-- `kioclient exec` and `exo-open` run an executable or a `.desktop` launcher.
-- `$TERMINAL` and `x-terminal-emulator` are used only when they point to `alacritty`,
-  `foot`, `ghostty`, `kitty`, `konsole`, `st`, `urxvt`, `xterm`, or a Debian wrapper of
-  GNOME, MATE or Xfce. Other terminals, such as terminator, can run a file name as code.
+`$TERMINAL` and `x-terminal-emulator` are used only when they point to `alacritty`, `foot`,
+`ghostty`, `kitty`, `konsole`, `st`, `urxvt`, `xterm`, or a Debian wrapper of GNOME, MATE
+or Xfce: other terminals, such as terminator, can run a file name as code.
 
 ## Exit status
 
