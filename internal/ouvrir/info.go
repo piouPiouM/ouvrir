@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	"go.yaml.in/yaml/v3"
 )
@@ -107,36 +108,65 @@ func Scan(o Options) error {
 		return err
 	}
 	found := c.scan()
-	if !slices.ContainsFunc(found, func(a foundApp) bool { return !a.configured }) {
-		_, err := fmt.Fprintln(o.Out, "No application to add: the configuration has all those found.")
+	if len(found) == 0 {
+		_, err := fmt.Fprintln(o.Out, "No application found.")
 		return err
 	}
-	picked, err := pickApps(found)
+	added, removed, err := pickApps(found)
 	if err != nil {
 		return err
 	}
-	if len(picked) == 0 {
-		_, err := fmt.Fprintln(o.Out, "Nothing selected: the configuration is unchanged.")
+	if len(removed) > 0 && !c.Settings.Scan.RemoveWithoutConfirmation {
+		what := "applications"
+		if len(removed) == 1 {
+			what = "application"
+		}
+		no := " No keeps them."
+		if len(added) > 0 {
+			no = fmt.Sprintf(" No keeps them, and still adds the %d selected.", len(added))
+		}
+		ok, err := confirm("scan", fmt.Sprintf("Remove %d %s from the configuration: %s?", len(removed), what, shownList(removed)),
+			"Their rules lose them, and a rule left without any goes too. The current file is kept next to it, as a dated .bak file."+no)
+		if errors.Is(err, huh.ErrUserAborted) {
+			return errCancelled
+		}
+		if err != nil {
+			return err
+		}
+		if !ok {
+			removed = nil
+		}
+	}
+	if len(added) == 0 && len(removed) == 0 {
+		_, err := fmt.Fprintln(o.Out, "Nothing changed: the configuration is unchanged.")
 		return err
 	}
-	return saveApps(path, c.keyed(picked), o)
+	e := c.removal(removed)
+	e.apps = c.keyed(added)
+	return saveScan(path, e, o)
 }
 
-// saveApps adds apps to the configuration file at path, created if needed.
-func saveApps(path string, apps map[string]App, o Options) error {
-	backup, err := editFile(path, configEdit{apps: apps})
+// saveScan makes the change e of the scan to the configuration file at path, created if
+// needed.
+func saveScan(path string, e configEdit, o Options) error {
+	backup, err := editFile(path, e)
 	if err != nil {
 		return err
 	}
-	keys := slices.Sorted(maps.Keys(apps))
-	for i, k := range keys {
-		keys[i] = shown(k) // it may come from a file name
+	msg := ""
+	if len(e.apps) > 0 {
+		msg += fmt.Sprintf("Added to %s: %s\n", path, shownList(slices.Sorted(maps.Keys(e.apps))))
 	}
-	msg := fmt.Sprintf("Added to %s: %s\n", path, strings.Join(keys, ", "))
+	if len(e.removed) > 0 {
+		msg += fmt.Sprintf("Removed from %s: %s\n", path, shownList(e.removed))
+	}
 	if backup != "" {
 		msg += fmt.Sprintf("The previous file is %s\n", backup)
 	}
-	_, err = fmt.Fprint(o.Out, msg+"Name them in the with list of a rule to open files with them.\n")
+	if len(e.apps) > 0 {
+		msg += "Name the new ones in the with list of a rule to open files with them.\n"
+	}
+	_, err = fmt.Fprint(o.Out, msg)
 	return err
 }
 

@@ -22,14 +22,21 @@ type Config struct {
 	Rules    []Rule         `yaml:"rules"`
 	Settings Settings       `yaml:"settings"`
 
-	cache map[string]bool   // installed, by app name
-	names map[string]string // app name, by name or alias in lowercase: names ignore case
-	here  bool              // terminal applications run in this terminal
+	cache    map[string]bool   // installed, by app name
+	names    map[string]string // app name, by name or alias in lowercase: names ignore case
+	here     bool              // terminal applications run in this terminal
+	implicit bool              // xdg-open comes from parseConfig, not from the file
 }
 
 // Settings change how the commands of ouvrir work, by command. A nil one has its default.
 type Settings struct {
 	Pick PickSettings `yaml:"pick"`
+	Scan ScanSettings `yaml:"scan"`
+}
+
+// ScanSettings are the settings of ouvrir info scan.
+type ScanSettings struct {
+	RemoveWithoutConfirmation bool `yaml:"removeWithoutConfirmation"`
 }
 
 // PickSettings are the settings of ouvrir pick.
@@ -149,7 +156,7 @@ func parseConfig(r io.Reader) (*Config, error) {
 		// kioclient exec nor exo-open: they run the executable or the launcher they open.
 		run, _ := firstFound([]string{"xdg-open"}, []string{"gio", "open"}, []string{"kde-open"}, []string{"kde-open5"})
 		cmd := strings.Join(run, " ")
-		c.Apps["xdg-open"] = App{GUI: cmd, Each: true, kind: "gui", value: cmd}
+		c.Apps["xdg-open"], c.implicit = App{GUI: cmd, Each: true, kind: "gui", value: cmd}, true
 	}
 	var err error
 	if c.names, err = c.index(); err != nil {
@@ -278,6 +285,19 @@ func (c *Config) adopt(mime, base, name, def string, first bool) int {
 	}
 	c.Rules[best].With = with
 	return best
+}
+
+// removal returns the change that removes the applications names from c: from apps, from
+// the with lists of the rules, and the rules left without any.
+func (c *Config) removal(names []string) configEdit {
+	e := configEdit{removed: names, rules: map[int]Rule{}, base: c.Rules}
+	for i, r := range c.Rules[:len(c.Rules)-1] { // the last one is ouvrir's
+		with := slices.DeleteFunc(slices.Clone(r.With), func(n string) bool { return slices.Contains(names, n) })
+		if len(with) < len(r.With) {
+			e.rules[i] = Rule{Match: r.Match, With: with}
+		}
+	}
+	return e
 }
 
 // plainExt is a file extension without glob characters, that match takes as it is.

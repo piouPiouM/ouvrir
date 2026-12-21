@@ -260,9 +260,10 @@ Without a configuration file, every file opens with `xdg-open`.
 
 Each command has its own block under `settings`:
 
-| Setting            | Default | What it does                                                                           |
-| ------------------ | ------- | -------------------------------------------------------------------------------------- |
-| `pick.suggestions` | `true`  | `ouvrir pick` also offers the installed applications that no rule gives for the type   |
+| Setting                          | Default | What it does                                                                         |
+| -------------------------------- | ------- | ------------------------------------------------------------------------------------ |
+| `pick.suggestions`               | `true`  | `ouvrir pick` also offers the installed applications that no rule gives for the type |
+| `scan.removeWithoutConfirmation` | `false` | `ouvrir info scan` removes the applications unticked without asking first            |
 
 ```yaml
 settings:
@@ -353,8 +354,15 @@ The kind depends on how the application was installed: firefox is
 `flatpak: org.mozilla.firefox` from a flatpak. `--exact` (`-e`) matches the whole name only.
 
 `ouvrir info scan` lists the installed applications that open files, and adds those you
-select to `apps`. Those already there are tagged `in config`. Then name the new ones in a
-[rule](#rules): an application without a rule opens nothing.
+select to `apps`. Then name the new ones in a [rule](#rules): an application without a rule
+opens nothing.
+
+Those already there are selected, and tagged `in config`. Untick one to remove it: from
+`apps`, from the `with` lists, and the rules left without any application go too. The list
+marks it `[✗]` and counts the removals; `ouvrir` asks before writing them, unless
+`removeWithoutConfirmation` is `true` under [`settings.scan`](#settings). No keeps them,
+and still adds the applications selected; `esc` cancels both. An application
+of the configuration that the scan does not find, such as a terminal program, stays.
 
 | Key             | Action                                      |
 | --------------- | ------------------------------------------- |
@@ -365,7 +373,7 @@ select to `apps`. Those already there are tagged `in config`. Then name the new 
 | `s`             | sort by the next column shown               |
 | `i`             | show or hide the app IDs                    |
 | `a`             | show or hide those that take no file        |
-| `enter`         | add the selection                           |
+| `enter`         | add the selection, remove those unticked    |
 | `esc`           | clear the filter, or cancel                 |
 | `ctrl+c`        | cancel: nothing is written, exit status 130 |
 
@@ -615,7 +623,7 @@ Some tools are left out on purpose, because they can run a file instead of openi
 - 1: a configuration error, an application that could not start, or for `info`, a file or
   an application that was not found.
 - 2: a usage error.
-- 130: the pick, the `info scan` list or the `init` confirmation was cancelled.
+- 130: the pick, the `info scan` list, or a confirmation (`init`, `info scan`) was cancelled.
 - 128+N: a terminal application killed by signal N (130 for `ctrl+c`). `ouvrir` waits
   for it: `ctrl+c` goes to the application, which decides whether to quit. If it quits,
   those still to run in this terminal do not open.

@@ -23,7 +23,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "pick": { "$ref": "#/definitions/pickSettings" }
+        "pick": { "$ref": "#/definitions/pickSettings" },
+        "scan": { "$ref": "#/definitions/scanSettings" }
       }
     },
     "pickSettings": {
@@ -35,6 +36,18 @@
           "description": "Also offer the installed applications that open the type of the files and that no rule gives for them. enter opens with one, o adds it to the rule of the type too, and to apps when missing, d makes it the default.",
           "type": "boolean",
           "default": true
+        }
+      }
+    },
+    "scanSettings": {
+      "description": "Settings of ouvrir info scan.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "removeWithoutConfirmation": {
+          "description": "Remove the applications unticked in the list without asking first.",
+          "type": "boolean",
+          "default": false
         }
       }
     },

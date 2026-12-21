@@ -41,3 +41,5 @@ rules:
 settings:
   pick:
     suggestions: true # also offer installed applications that no rule gives
+  scan:
+    removeWithoutConfirmation: false # info scan asks before removing applications

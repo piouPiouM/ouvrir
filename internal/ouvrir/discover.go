@@ -439,10 +439,12 @@ func (c *Config) keyed(apps []foundApp) map[string]App {
 }
 
 // scan returns the applications of this machine that the menus show, once each, and those
-// of c whatever the menus say. The new ones get a name free in c.
+// of c whatever the menus say. The new ones get a name free in c. The xdg-open that the file
+// does not have is not one of them: nothing there to remove.
 func (c *Config) scan() []foundApp {
 	entries := desktopApps(desktopEntries(), anyApp)
-	return c.known(entries, appImages(entries, func(string) bool { return true }))
+	apps := c.known(entries, appImages(entries, func(string) bool { return true }))
+	return slices.DeleteFunc(apps, func(a foundApp) bool { return c.implicit && a.configured && a.name == "xdg-open" })
 }
 
 // suggestions returns the installed applications that open files of type mime, as their
@@ -511,9 +513,22 @@ func without(apps []foundApp, names []string) []foundApp {
 // marked configured, and the others that the menus show, under a name free in c.
 func (c *Config) known(entries, files []foundApp) []foundApp {
 	configured := map[[2]string]string{} // what it runs → its name in c
-	for _, n := range slices.Sorted(maps.Keys(c.Apps)) {
+	mark := func(k [2]string, n string) {
+		if configured[k] == "" {
+			configured[k] = n
+		}
+	}
+	// The scan removes by this name: nvim, not another one that runs nvim -R. So the shortest
+	// commands come first, and what an application runs itself before the entries like it.
+	length := func(n string) int { return len(strings.Fields(c.Apps[n].value)) + len(c.Apps[n].Args) }
+	names := slices.SortedFunc(maps.Keys(c.Apps), func(a, b string) int {
+		return cmp.Or(cmp.Compare(length(a), length(b)), cmp.Compare(a, b))
+	})
+	for _, n := range names {
+		mark(c.Apps[n].key(), n)
+	}
+	for _, n := range names {
 		a := c.Apps[n]
-		keys := [][2]string{a.key()}
 		var same func(e foundApp) bool
 		switch a.kind {
 		case "desktop": // its entry may run a flatpak or an AppImage
@@ -529,12 +544,7 @@ func (c *Config) known(entries, files []foundApp) []foundApp {
 		}
 		for _, e := range entries {
 			if same(e) {
-				keys = append(keys, e.key())
-			}
-		}
-		for _, k := range keys {
-			if configured[k] == "" {
-				configured[k] = n
+				mark(e.key(), n)
 			}
 		}
 	}
