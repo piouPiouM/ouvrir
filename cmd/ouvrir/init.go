@@ -18,9 +18,9 @@ desktop-specific ones first.
 
 Each installed desktop entry becomes a desktop application, under its name in
 the menus, and each list of applications a rule with the MIME types that use it:
-the defaults first, then the added associations. Rules use the alias of each
-application: its name when it is one word, else the last part of its desktop ID,
-in lowercase. URL schemes and volume types are left out.
+the defaults first, then the added associations. Rules use the name of each
+application when it is one word, as names ignore case, else its alias: the last
+part of its desktop ID, in lowercase. URL schemes and volume types are left out.
 
 init replaces the configuration, hand-written applications included: the
 current file is kept next to it as config.yaml.<date>.bak. It asks first, on the

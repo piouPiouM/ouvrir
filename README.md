@@ -158,7 +158,7 @@ when it runs in the foreground of that terminal, so a compositor keybinding star
 VT login gets a new terminal too. `--terminal here` or `--terminal new` forces either.
 
 `ouvrir --app` opens the files with one application of the [configuration](#applications),
-by name or alias, whatever their type:
+by name or alias, case ignored, whatever their type:
 
 ```sh
 ouvrir --app GIMP photo.jpg
@@ -265,6 +265,9 @@ Each application also takes these options:
 | `each`  | One run per file, for an application that opens a single file at a time. `desktop` ignores it: its `Exec` line decides. | `{ cmd: jless, each: true }`       |
 | `alias` | A shorter name to use in [rules](#rules). It must not name another application.                                         | `alias: loupe`                     |
 
+Names and aliases ignore case, in `with` lists and with `--app`: `GIMP` and `gimp` are the
+same application, and two applications cannot differ by case only.
+
 ### Rules
 
 `match` takes MIME types (`text/markdown`), MIME globs (`image/*`), file name globs
@@ -330,9 +333,10 @@ the `mimeapps.list` files that `xdg-mime default` and file managers write, deskt
 specific ones first. Each installed desktop entry becomes a `desktop` application, under
 its name in the menus, and each list of applications a rule with the MIME types that use
 it, defaults then added associations. Applications with the same name get their desktop ID
-after it, as in `Text Editor (org.gnome.TextEditor)`. Each also gets a lowercase `alias`,
-which the rules use: its name when it is one word (`firefox`), else the last part of its
-desktop ID (`loupe` for `org.gnome.Loupe`), or the whole ID when two would share it. URL
+after it, as in `Text Editor (org.gnome.TextEditor)`. An application whose name is more
+than one word also gets a lowercase `alias`, which the rules use: the last part of its
+desktop ID (`loupe` for `org.gnome.Loupe`), or the whole ID when two would share it. A
+one-word name (`Firefox`) needs none: names ignore case. URL
 schemes (`x-scheme-handler/*`) and volume types (`x-content/*`) are left out.
 
 ```sh

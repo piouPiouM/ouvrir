@@ -263,25 +263,30 @@ func generateConfig(byMime map[string][]string, title func(id string) string) (g
 }
 
 // appKeys returns the key of each desktop ID in the configuration: its title, followed by
-// the ID when several applications share that title.
+// the ID when several applications share that title, case aside.
 func appKeys(titles map[string]string) map[string]string {
 	count := map[string]int{}
 	for _, t := range titles {
-		count[t]++
+		count[strings.ToLower(t)]++
 	}
-	keys := map[string]string{}
-	for id, t := range titles {
-		keys[id] = t
-		if count[t] > 1 {
-			keys[id] = t + " (" + id + ")"
+	keys, taken := map[string]string{}, map[string]bool{}
+	for _, id := range slices.Sorted(maps.Keys(titles)) {
+		key := titles[id]
+		if count[strings.ToLower(key)] > 1 {
+			key += " (" + id + ")"
 		}
+		for taken[strings.ToLower(key)] { // the IDs may differ by case only
+			key += "-desktop"
+		}
+		keys[id], taken[strings.ToLower(key)] = key, true
 	}
 	return keys
 }
 
-// appAliases returns a short lowercase alias of each desktop ID: its title when it is one
-// word, else its short ID, else the whole ID. One that could also mean another application
-// is skipped; without any left, the application has no alias.
+// appAliases returns a short lowercase alias of each desktop ID whose key is not its
+// one-word title, which names ignoring case make short already: its short ID, else the
+// whole ID. One that could also mean another application is skipped; without any left, the
+// application has no alias.
 func appAliases(titles, keys map[string]string) map[string]string {
 	choices := map[string][]string{}
 	count := map[string]int{"xdg-open": 1} // the application parseConfig adds
@@ -289,14 +294,14 @@ func appAliases(titles, keys map[string]string) map[string]string {
 		if t == "" {
 			continue // not installed
 		}
-		names := []string{strings.ToLower(shortID(id)), strings.ToLower(id)}
-		if t != id && oneWord(t) {
-			names = slices.Insert(names, 0, strings.ToLower(t))
+		key := strings.ToLower(keys[id])
+		count[key]++
+		if t != id && oneWord(t) && key == strings.ToLower(t) {
+			continue
 		}
-		choices[id] = names
-		all := append([]string{keys[id]}, names...)
-		slices.Sort(all)
-		for _, n := range slices.Compact(all) {
+		names := []string{strings.ToLower(shortID(id)), strings.ToLower(id)}
+		choices[id] = slices.DeleteFunc(names, func(n string) bool { return n == key })
+		for _, n := range slices.Compact(slices.Sorted(slices.Values(choices[id]))) {
 			count[n]++
 		}
 	}

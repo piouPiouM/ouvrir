@@ -72,7 +72,7 @@ Exit status:
 		},
 	}
 	root.Flags().BoolVarP(&dryRun, "dry-run", "n", false, "print each command, as a shell line, instead of running it")
-	root.Flags().StringVar(&app, "app", "", "open with the application of this `name` or alias in the configuration, whatever the type")
+	root.Flags().StringVar(&app, "app", "", "open with the application of this `name` or alias in the configuration, case ignored, whatever the type")
 	root.Flags().Var(&terminal, "terminal", terminalUsage)
 	root.Flags().SetInterspersed(false) // after the first file, a file named -n is a file
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })

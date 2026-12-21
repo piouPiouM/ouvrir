@@ -119,9 +119,9 @@ apps:
   missing: { flatpak: org.example.Missing }
 rules:
   - match: [text/*]
-    with: [editor, nvim]
+    with: [Editor, nvim]
   - match: [.md]
-    with: [missing, ghostwriter, nvim]
+    with: [missing, GhostWriter, nvim]
 `)
 	installed := func(n string) bool { return n != "missing" }
 	got := c.candidates("text/markdown", "a.md", installed)
@@ -136,16 +136,19 @@ rules:
 
 func TestConfigErrors(t *testing.T) {
 	tests := map[string]string{
-		"unknown top-level key": "app: {}",
-		"unknown app key":       "apps: { x: { cmd: a, each: true, eatch: true } }",
-		"two kinds":             "apps: { x: { cmd: a, gui: b } }",
-		"no kind":               "apps: { x: { each: true } }",
-		"args of desktop":       "apps: { x: { desktop: a, args: [b] } }",
-		"unknown app in a rule": "rules: [{ match: [.md], with: [nvim] }]",
-		"same alias twice":      "apps: { x: { cmd: a, alias: z }, y: { cmd: b, alias: z } }",
-		"alias of another app":  "apps: { x: { cmd: a, alias: y }, y: b }",
-		"rule without with":     "apps: { nvim: nvim }\nrules: [{ match: [.md] }]",
-		"unknown rule key":      "apps: { nvim: nvim }\nrules: [{ match: [.md], with: [nvim], wiht: [nvim] }]",
+		"unknown top-level key":            "app: {}",
+		"unknown app key":                  "apps: { x: { cmd: a, each: true, eatch: true } }",
+		"two kinds":                        "apps: { x: { cmd: a, gui: b } }",
+		"no kind":                          "apps: { x: { each: true } }",
+		"args of desktop":                  "apps: { x: { desktop: a, args: [b] } }",
+		"unknown app in a rule":            "rules: [{ match: [.md], with: [nvim] }]",
+		"same alias twice":                 "apps: { x: { cmd: a, alias: z }, y: { cmd: b, alias: z } }",
+		"alias of another app":             "apps: { x: { cmd: a, alias: y }, y: b }",
+		"names that differ by case only":   "apps: { nvim: nvim, NVim: nvim }",
+		"alias of another app, case aside": "apps: { x: { cmd: a, alias: Y }, y: b }",
+		"same alias twice, case aside":     "apps: { x: { cmd: a, alias: z }, y: { cmd: b, alias: Z } }",
+		"rule without with":                "apps: { nvim: nvim }\nrules: [{ match: [.md] }]",
+		"unknown rule key":                 "apps: { nvim: nvim }\nrules: [{ match: [.md], with: [nvim], wiht: [nvim] }]",
 	}
 	for name, yaml := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -524,10 +527,11 @@ func TestInstalledApp(t *testing.T) {
 	c := mustParse(t, `
 apps:
   Neovim: { cmd: nvim, alias: vi }
+  Vim: { cmd: nvim, alias: vim } # the alias of its own name, case aside, is no conflict
   gone: no-such-command
 `)
 	c.here = true
-	for name, want := range map[string]string{"Neovim": "Neovim", "vi": "Neovim", "gone": "", "bogus": ""} {
+	for name, want := range map[string]string{"Neovim": "Neovim", "neovim": "Neovim", "vi": "Neovim", "VI": "Neovim", "vim": "Vim", "gone": "", "bogus": ""} {
 		got, err := c.installedApp(name)
 		if got != want || (err == nil) != (want != "") {
 			t.Errorf("installedApp(%q) = %q, %v, want %q", name, got, err, want)

@@ -414,7 +414,7 @@ func shortID(id string) string {
 	return id
 }
 
-// keyed returns apps by their key in c: the short desktop ID, Maps for org.gnome.Maps, or their full name when c, or another of apps, has that key.
+// keyed returns apps by their key in c: the short desktop ID, Maps for org.gnome.Maps, or their full name when c, or another of apps, has that key, case aside.
 func (c *Config) keyed(apps []foundApp) map[string]App {
 	short := func(a foundApp) string {
 		if strings.Contains(a.id, "/") { // an AppImage without a desktop entry: no ID
@@ -425,7 +425,10 @@ func (c *Config) keyed(apps []foundApp) map[string]App {
 	out := map[string]App{}
 	for _, a := range apps {
 		key := short(a)
-		if c.named(key) || slices.ContainsFunc(apps, func(o foundApp) bool { return o.name != a.name && (o.name == key || short(o) == key) }) {
+		_, taken := c.appNamed(key)
+		if taken || slices.ContainsFunc(apps, func(o foundApp) bool {
+			return o.name != a.name && (strings.EqualFold(o.name, key) || strings.EqualFold(short(o), key))
+		}) {
 			key = a.name
 		}
 		out[key] = a.App
@@ -465,7 +468,7 @@ func (c *Config) scan() []foundApp {
 			}
 		}
 	}
-	taken := map[string]bool{} // by the new ones
+	taken := map[string]bool{} // by the new ones, in lowercase: names ignore case
 	// Two entries may run one application: the one that takes files, and shows, wins.
 	rank := func(a foundApp) int {
 		switch {
@@ -486,10 +489,14 @@ func (c *Config) scan() []foundApp {
 			if !a.visible {
 				continue
 			}
-			for taken[a.name] || c.named(a.name) {
+			for {
+				_, named := c.appNamed(a.name)
+				if !named && !taken[strings.ToLower(a.name)] {
+					break
+				}
 				a.name += "-" + a.kind
 			}
-			taken[a.name] = true
+			taken[strings.ToLower(a.name)] = true
 		}
 		apps = append(apps, a)
 	}
