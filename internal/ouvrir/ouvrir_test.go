@@ -682,7 +682,7 @@ func TestPickAllShared(t *testing.T) {
 		t.Errorf("d on the default: changes %+v, %v, want none", none, err)
 	}
 	got, err := editConfig([]byte(yaml), e)
-	want := "apps: { loupe: loupe, nvim: nvim, gimp: gimp }\nrules:\n  - match: [image/png]\n    with: [gimp, loupe]\n  - match: [image/jpeg, image/png]\n    with: [loupe]\n  - match: [.md]\n    with: [loupe, nvim]\n"
+	want := "apps: { loupe: loupe, nvim: nvim, gimp: gimp }\nrules:\n  - match:\n      - image/png\n    with:\n      - gimp\n      - loupe\n  - match: [image/jpeg, image/png]\n    with: [loupe]\n  - match: [.md]\n    with: [loupe, nvim]\n"
 	if err != nil || string(got) != want {
 		t.Errorf("editConfig() = %v\n%s\nwant\n%s", err, got, want)
 	}
@@ -1105,14 +1105,14 @@ func TestEditConfig(t *testing.T) {
 			"apps: { nvim: nvim }\nrules:\n  -   match: [.md]\n      with: [nvim]\n",
 			nil,
 			map[int][]Rule{0: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
-			"apps: { nvim: nvim }\nrules:\n  - match: [text/plain]\n    with: [X]\n  -   match: [.md]\n      with: [nvim]\n",
+			"apps: { nvim: nvim }\nrules:\n  - match:\n      - text/plain\n    with:\n      - X\n  -   match: [.md]\n      with: [nvim]\n",
 		},
 		{
 			"new rule, after a dash alone",
 			"apps: { nvim: nvim }\nrules:\n-\n match: [.md]\n with: [nvim]\n",
 			nil,
 			map[int][]Rule{1: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
-			"apps: { nvim: nvim }\nrules:\n-\n match: [.md]\n with: [nvim]\n- match: [text/plain]\n  with: [X]\n",
+			"apps: { nvim: nvim }\nrules:\n-\n match: [.md]\n with: [nvim]\n- match:\n    - text/plain\n  with:\n    - X\n",
 		},
 		{
 			"folded list, short again",
@@ -1133,28 +1133,35 @@ func TestEditConfig(t *testing.T) {
 			"apps: { nvim: nvim }\nrules:\n- match: [.md]\n  with: [nvim]\n\n# the end\n",
 			nil,
 			map[int][]Rule{1: {{Match: []string{"text/plain"}, With: []string{"nvim", "X"}}}},
-			"apps: { nvim: nvim }\nrules:\n- match: [.md]\n  with: [nvim]\n- match: [text/plain]\n  with: [nvim, X]\n\n# the end\n",
+			"apps: { nvim: nvim }\nrules:\n- match: [.md]\n  with: [nvim]\n- match:\n    - text/plain\n  with:\n    - nvim\n    - X\n\n# the end\n",
 		},
 		{
 			"new rule, without rules",
 			"apps: { nvim: nvim }",
 			nil,
 			map[int][]Rule{0: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
-			"apps: { nvim: nvim }\nrules:\n  - match: [text/plain]\n    with: [X]\n",
+			"apps: { nvim: nvim }\nrules:\n  - match:\n      - text/plain\n    with:\n      - X\n",
 		},
 		{
 			"new rule, empty rules",
 			"rules: []\napps: { nvim: nvim }\n",
 			nil,
 			map[int][]Rule{0: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
-			"rules:\n  - match: [text/plain]\n    with: [X]\napps: { nvim: nvim }\n",
+			"rules:\n  - match:\n      - text/plain\n    with:\n      - X\napps: { nvim: nvim }\n",
+		},
+		{
+			"new rule, match sorted, with in order",
+			"rules: []\napps: { nvim: nvim }\n",
+			nil,
+			map[int][]Rule{0: {{Match: []string{"text/plain", ".txt"}, With: []string{"X", "nvim"}}}},
+			"rules:\n  - match:\n      - .txt\n      - text/plain\n    with:\n      - X\n      - nvim\napps: { nvim: nvim }\n",
 		},
 		{
 			"new rule, before a rule, and its comment",
 			"apps: { nvim: nvim }\nrules:\n  - match: [.md]\n    with: [nvim]\n\n  # images\n  - match: [image/png, image/jpeg]\n    with: [nvim]\n",
 			map[int]Rule{0: {Match: []string{".md"}, With: []string{"nvim", "X"}}},
 			map[int][]Rule{1: {{Match: []string{"image/png"}, With: []string{"X", "nvim"}}}, 2: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
-			"apps: { nvim: nvim }\nrules:\n  - match: [.md]\n    with: [nvim, X]\n  - match: [image/png]\n    with: [X, nvim]\n\n  # images\n  - match: [image/png, image/jpeg]\n    with: [nvim]\n  - match: [text/plain]\n    with: [X]\n",
+			"apps: { nvim: nvim }\nrules:\n  - match: [.md]\n    with: [nvim, X]\n  - match:\n      - image/png\n    with:\n      - X\n      - nvim\n\n  # images\n  - match: [image/png, image/jpeg]\n    with: [nvim]\n  - match:\n      - text/plain\n    with:\n      - X\n",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -3,6 +3,13 @@
 # Copy to ~/.config/ouvrir/config.yaml, or write one from the system defaults with
 # ouvrir init.
 
+# How the commands work, by command: every setting is optional.
+settings:
+  pick:
+    suggestions: true # also offer installed applications that no rule gives
+  scan:
+    removeWithoutConfirmation: false # info scan asks before removing applications
+
 apps:
   # A string is a terminal command, run in this terminal with the files appended.
   nvim: nvim
@@ -17,29 +24,40 @@ apps:
   ghostwriter: { flatpak: org.kde.ghostwriter, each: true }
   obsidian:
     appimage: ~/AppImages/obsidian.appimage
-    args: [--no-sandbox]
+    args:
+      - --no-sandbox
     env: { DESKTOPINTEGRATION: "1" }
 
   # Or reuse the .desktop entry, as a file manager does: `gio mime TYPE` lists the IDs.
   papers: { desktop: org.gnome.Papers }
 
 rules:
-  - match: [.md, text/markdown]
-    with: [nvim, ghostwriter, obsidian]
-  - match: [application/json]
-    with: [jless, nvim]
-  - match: [text/*]
-    with: [nvim, bat]
-  - match: [image/*]
-    with: [loupe]
-  - match: [application/pdf]
-    with: [papers]
-  - match: [application/zip]
-    with: [zip-list]
-
-# How the commands work, by command: every setting is optional.
-settings:
-  pick:
-    suggestions: true # also offer installed applications that no rule gives
-  scan:
-    removeWithoutConfirmation: false # info scan asks before removing applications
+  - match:
+      - .md
+      - text/markdown
+    with:
+      - nvim
+      - ghostwriter
+      - obsidian
+  - match:
+      - application/json
+    with:
+      - jless
+      - nvim
+  - match:
+      - text/*
+    with:
+      - nvim
+      - bat
+  - match:
+      - image/*
+    with:
+      - loupe
+  - match:
+      - application/pdf
+    with:
+      - papers
+  - match:
+      - application/zip
+    with:
+      - zip-list

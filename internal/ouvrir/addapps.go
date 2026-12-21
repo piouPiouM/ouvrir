@@ -75,6 +75,7 @@ func editConfig(data []byte, e configEdit) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	e.added = sortedMatches(e.added)
 	if len(e.rules)+len(e.added) > 0 && e.base != nil && !reflect.DeepEqual(old.Rules, e.base) {
 		// By index, the change would land on other rules.
 		return nil, errors.New("the rules of the configuration changed since ouvrir read them: nothing written, run it again")
@@ -91,6 +92,18 @@ func editConfig(data []byte, e configEdit) ([]byte, error) {
 		return nil, fmt.Errorf("cannot edit the configuration: %w.%s", err, byHand(old, e))
 	}
 	return out, nil
+}
+
+// sortedMatches returns added with the match list of each rule sorted. The with lists keep
+// their order: the default comes first.
+func sortedMatches(added map[int][]Rule) map[int][]Rule {
+	sorted := make(map[int][]Rule, len(added))
+	for i, rules := range added {
+		for _, r := range rules {
+			sorted[i] = append(sorted[i], Rule{Match: slices.Sorted(slices.Values(r.Match)), With: r.With})
+		}
+	}
+	return sorted
 }
 
 // editText makes the change e to the text data of the configuration old: the with lists of
@@ -398,29 +411,32 @@ func addRules(data []byte, before int, rules []Rule) ([]byte, error) {
 		}
 	}
 	block := header
+	indent := strings.Repeat(" ", dash)
 	for _, r := range rules {
-		match, err := yamlFlow(r.Match)
+		match, err := yamlBlock(r.Match, indent+"    ")
 		if err != nil {
 			return nil, err
 		}
-		with, err := yamlFlow(r.With)
+		with, err := yamlBlock(r.With, indent+"    ") // the default first: never sorted
 		if err != nil {
 			return nil, err
 		}
-		indent := strings.Repeat(" ", dash)
-		block += indent + "- match: " + match + "\n" + indent + "  with: " + with + "\n"
+		block += indent + "- match:\n" + match + indent + "  with:\n" + with
 	}
 	return []byte(strings.Join(slices.Insert(lines, at, block), "")), nil
 }
 
-// yamlFlow returns items as a YAML list on one line: [a, b].
-func yamlFlow(items []string) (string, error) {
-	n := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+// yamlBlock returns items as a YAML list, one "- item" line each after indent.
+func yamlBlock(items []string, indent string) (string, error) {
+	var b strings.Builder
 	for _, it := range items {
-		n.Content = append(n.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: it})
+		item, err := yaml.Marshal(&yaml.Node{Kind: yaml.ScalarNode, Value: it})
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(indent + "- " + string(item))
 	}
-	b, err := yaml.Marshal(n)
-	return strings.TrimSuffix(string(b), "\n"), err
+	return b.String(), nil
 }
 
 // byteOffset returns the offset in line of the column, counted in characters from 1, as the
@@ -529,4 +545,14 @@ func insertApps(data []byte, apps map[string]App) ([]byte, error) {
 func endsBlock(line string, indent int) bool {
 	text := strings.TrimLeft(line, " ")
 	return strings.TrimSpace(text) == "" || text[0] == '#' && len(line)-len(text) < indent
+}
+
+// yamlFlow returns items as a YAML list on one line: [a, b].
+func yamlFlow(items []string) (string, error) {
+	n := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+	for _, it := range items {
+		n.Content = append(n.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: it})
+	}
+	b, err := yaml.Marshal(n)
+	return strings.TrimSuffix(string(b), "\n"), err
 }

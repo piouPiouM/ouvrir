@@ -19,17 +19,21 @@ func TestGenerateConfigLayout(t *testing.T) {
 	const want = `
 rules:
   - match:
-      [
-        application/vnd.oasis.opendocument.text,
-        'application/vnd.oasis.opendocument.text,odd',
-        text/rtf,
-      ]
-    with: [writer]
-  - match: [text/plain]
-    with: [editor]
+      - application/vnd.oasis.opendocument.text
+      - application/vnd.oasis.opendocument.text,odd
+      - text/rtf
+    with:
+      - writer
+  - match:
+      - text/plain
+    with:
+      - editor
 `
 	if got := string(g.data); !strings.HasSuffix(got, want) {
 		t.Errorf("got\n%s\nwant it to end with%s", got, want)
+	}
+	if _, after, _ := strings.Cut(string(g.data), "\n\n"); !strings.HasPrefix(after, defaultSettings) {
+		t.Errorf("got\n%s\nwant the settings first", g.data)
 	}
 	if got := mustParse(t, string(g.data)).Rules[0].Match; !slices.Equal(got, long) {
 		t.Errorf("match = %q, want %q", got, long)
@@ -73,14 +77,26 @@ func TestGenerateConfigNames(t *testing.T) {
     desktop: org.d.notes
     alias: org.d.notes
 rules:
-  - match: [image/png]
-    with: [loupe]
-  - match: [text/html]
-    with: [Vivaldi, foot]
-  - match: [text/markdown]
-    with: [org.c.notes, org.d.notes]
-  - match: [text/plain]
-    with: [org.a.edit, org.b.edit, loupe]
+  - match:
+      - image/png
+    with:
+      - loupe
+  - match:
+      - text/html
+    with:
+      - Vivaldi
+      - foot
+  - match:
+      - text/markdown
+    with:
+      - org.c.notes
+      - org.d.notes
+  - match:
+      - text/plain
+    with:
+      - org.a.edit
+      - org.b.edit
+      - loupe
 `
 	if got := string(g.data); !strings.HasSuffix(got, want) {
 		t.Errorf("got\n%s\nwant it to end with\n%s", got, want)
