@@ -74,12 +74,8 @@ func completeSchema(c *Config) ([]byte, error) {
 	if c != nil {
 		// A const per name, and its description, which editors show next to it.
 		var names []any
-		for _, n := range slices.Sorted(maps.Keys(c.Apps)) {
-			a := c.Apps[n]
-			names = append(names, map[string]any{"const": n, "description": a.kind + ": " + a.value})
-			if a.Alias != "" && !strings.EqualFold(a.Alias, n) {
-				names = append(names, map[string]any{"const": a.Alias, "description": "alias of " + n})
-			}
+		for _, n := range c.choices() {
+			names = append(names, map[string]any{"const": n[0], "description": n[1]})
 		}
 		with := rule["with"].(map[string]any)
 		with["items"] = map[string]any{"anyOf": append(names, with["items"])}

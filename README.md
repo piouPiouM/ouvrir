@@ -379,8 +379,9 @@ name is safe. A command that uses `$` without tokens gets no files appended: use
 ## Shell completion
 
 `ouvrir completion SHELL` prints the completion script of bash, zsh, fish or
-powershell. It completes the commands, their flags, and file names. Install it once per
-user, then open a new shell:
+powershell. It completes the commands, their flags, and file names; the names and aliases
+of the configuration after `--app`, `auto`, `here` and `new` after `--terminal`, and the
+installed applications after `info app`. Install it once per user, then open a new shell:
 
 ```sh
 # bash (needs the bash-completion package)
