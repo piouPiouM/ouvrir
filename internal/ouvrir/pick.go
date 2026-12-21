@@ -18,23 +18,19 @@ import (
 // pick asks on the terminal which of the applications names opens files, the default
 // first.
 func (c *Config) pick(names, files []string) (string, error) {
-	width, kindWidth := 0, 0
-	for _, n := range names {
-		width = max(width, lipgloss.Width(shown(n)))
-		kindWidth = max(kindWidth, len(c.Apps[n].kind))
-	}
-	options := make([]huh.Option[string], len(names))
+	rows := make([]foundApp, len(names))
 	for i, n := range names {
 		a := c.Apps[n]
-		options[i] = huh.NewOption(fmt.Sprintf("%s  %-*s · %s", pad(shown(n), width), kindWidth, a.kind, shown(a.value)), n)
+		rows[i] = foundApp{App: a, name: n, title: n, configured: true}
+		if a.kind == "desktop" || a.kind == "flatpak" {
+			rows[i].id = a.value
+		}
 	}
-	choice := names[0]
-	selection := huh.NewSelect[string]().
-		Title("Open with").
-		Description(listFiles(files, 5)).
-		Options(options...).
-		Value(&choice)
-	return choice, ask("pick", selection)
+	l, err := runList(newPickList(rows, files), "pick")
+	if err != nil {
+		return "", err
+	}
+	return l.rows[l.cursor].name, nil
 }
 
 // pickJSON is one pick: the files that share it and their applications, the default first.

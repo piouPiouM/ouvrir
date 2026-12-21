@@ -12,8 +12,6 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-
-	"charm.land/huh/v2"
 )
 
 // Options are what every command shares.
@@ -77,10 +75,7 @@ func Open(files []string, pick bool, o Options) error {
 		return err
 	}
 	if pick {
-		groups, err = pickAll(groups, c.pick)
-		if errors.Is(err, huh.ErrUserAborted) {
-			return errCancelled
-		} else if err != nil {
+		if groups, err = pickAll(groups, c.pick); err != nil {
 			return err
 		}
 	}

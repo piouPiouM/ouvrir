@@ -25,7 +25,8 @@ The list draws on the terminal (/dev/tty), so stdin or stdout can be redirected.
 
 Keys:
   up, down     move
-  /            filter by name, kind or command
+  /            filter by name, kind, command or app ID
+  i            show or hide the app IDs
   enter        open with the selection
   esc          leave the filter, or cancel
   ctrl+c       cancel: nothing opens, exit status 130`,

@@ -2,6 +2,7 @@ package ouvrir
 
 import (
 	"bytes"
+	"fmt"
 	"image/color"
 	"maps"
 	"math"
@@ -236,16 +237,7 @@ func TestAppList(t *testing.T) {
 	var m tea.Model = newAppList(apps)
 	press := func(keys ...string) appList {
 		for _, k := range keys {
-			msg := tea.KeyPressMsg{Code: []rune(k)[0], Text: k}
-			switch k {
-			case "enter":
-				msg = tea.KeyPressMsg{Code: tea.KeyEnter}
-			case "esc":
-				msg = tea.KeyPressMsg{Code: tea.KeyEscape}
-			case "space":
-				msg = tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
-			}
-			m, _ = m.Update(msg)
+			m, _ = m.Update(keyPress(k))
 		}
 		return m.(appList)
 	}
@@ -292,6 +284,68 @@ func TestAppList(t *testing.T) {
 	m = newAppList(apps)
 	if l := press("esc"); !l.cancelled {
 		t.Error("esc without a filter must cancel")
+	}
+}
+
+// keyPress returns the message of the key k: a letter, enter, esc or space.
+func keyPress(k string) tea.KeyPressMsg {
+	switch k {
+	case "enter":
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "space":
+		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+	}
+	return tea.KeyPressMsg{Code: []rune(k)[0], Text: k}
+}
+
+func TestPickList(t *testing.T) {
+	apps := []foundApp{
+		{name: "nvim", title: "nvim", configured: true, App: App{kind: "cmd", value: "nvim"}},
+		{name: "Viewer", id: "org.gnome.Loupe", title: "Viewer", configured: true, App: App{kind: "desktop", value: "org.gnome.Loupe"}},
+		{name: "bat", title: "bat", configured: true, App: App{kind: "cmd", value: "bat --paging=always"}},
+	}
+	var m tea.Model = newPickList(apps, []string{"notes.md"})
+	press := func(keys ...string) appList {
+		for _, k := range keys {
+			m, _ = m.Update(keyPress(k))
+		}
+		return m.(appList)
+	}
+	view := m.View().Content
+	for _, want := range []string{"Open with", "notes.md", "bat --paging=always"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view lacks %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "[ ]") || strings.Contains(view, "App ID") {
+		t.Errorf("view shows marks or app IDs:\n%s", view)
+	}
+	if l := press("space", "s", "x"); !slices.Equal(names(l.rows), []string{"nvim", "Viewer", "bat"}) || len(l.selected) > 0 {
+		t.Errorf("the pick sorts or selects: rows = %q, selected = %v", names(l.rows), l.selected)
+	}
+	if l := press("i"); !strings.Contains(l.View().Content, "App ID") {
+		t.Error("i must show the app IDs")
+	}
+	press("/", "g", "n", "o", "m", "e", "enter") // the app IDs filter too
+	if l := press("enter"); !l.closed || l.cancelled || l.rows[l.cursor].name != "Viewer" {
+		t.Errorf("picked %q, closed = %v, want Viewer", l.rows[l.cursor].name, l.closed)
+	}
+	// Many files and rows fit a short terminal.
+	var many []foundApp
+	for i := range 30 {
+		many = append(many, foundApp{name: fmt.Sprint(i), title: fmt.Sprint(i), configured: true})
+	}
+	m = newPickList(many, []string{"1", "2", "3", "4", "5", "6", "7"})
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if n := strings.Count(m.View().Content, "\n") + 1; n > 24 {
+		t.Errorf("the pick takes %d lines of 24", n)
+	}
+	m = newPickList(apps, []string{"notes.md"})
+	press("/", "z", "enter")
+	if l := press("enter"); l.closed {
+		t.Error("enter without a row must not close the pick")
 	}
 }
 

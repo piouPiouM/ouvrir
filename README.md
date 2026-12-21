@@ -204,7 +204,8 @@ terminal can open. Add `--terminal here` when the tool runs `ouvrir --app` in a 
 | Key             | Action                                      |
 | --------------- | ------------------------------------------- |
 | `↑` `↓`         | move                                        |
-| `/`             | filter, by name, kind or command            |
+| `/`             | filter, by name, kind, command or app ID    |
+| `i`             | show or hide the app IDs                    |
 | `enter`         | open with the selection                     |
 | `esc`           | leave the filter, or cancel                 |
 | `ctrl+c`        | cancel: nothing more opens, exit status 130 |
