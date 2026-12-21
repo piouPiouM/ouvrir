@@ -238,6 +238,24 @@ rules:
 Without a configuration file, every file opens with `xdg-open`.
 [`config.example.yaml`](config.example.yaml) shows every kind of application.
 
+### Editor completion
+
+Editors that run `yaml-language-server` (Neovim with `yamlls`, VS Code with the YAML
+extension) complete and check the configuration from its JSON schema, named on its first
+line. `ouvrir schema` prints the schema completed for this machine: `match` offers the MIME
+types and file extensions of the shared MIME database, and `with` the names and aliases of
+the applications of the configuration, each with its kind. Any other value stays valid.
+
+A configuration that `ouvrir` writes (`init`, `info scan`) points to `config.schema.json`
+next to it, and `ouvrir` writes that schema each time it writes the configuration. For a
+hand-written one, or after editing the applications by hand:
+
+```sh
+ouvrir schema > ~/.config/ouvrir/config.schema.json
+# then, as the first line of config.yaml:
+# yaml-language-server: $schema=./config.schema.json
+```
+
 ### Applications
 
 Each application under `apps` has one kind:

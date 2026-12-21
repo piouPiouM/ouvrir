@@ -484,6 +484,91 @@ func TestSchema(t *testing.T) {
 	}
 }
 
+// TestCompleteSchema checks that the schema completes match with the MIME database, and with
+// with the names and aliases of the configuration, and still takes any string.
+func TestCompleteSchema(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv("XDG_DATA_DIRS", filepath.Join(data, "none"))
+	for name, content := range map[string]string{
+		"types":  "text/markdown\nimage/png\n",
+		"globs2": "# comment\n50:text/markdown:*.md\n50:text/x-c:*.C:cs\n50:text/x-makefile:Makefile\n50:image/png:*.[pP][nN][gG]\n",
+	} {
+		p := filepath.Join(data, "mime", name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := mustParse(t, "apps: { nvim: nvim, Image Viewer: { gui: loupe, alias: loupe }, Vim: { cmd: vim, alias: vim } }")
+	got, err := completeSchema(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Definitions map[string]struct {
+			Properties map[string]struct {
+				Items struct {
+					Examples []string
+					AnyOf    []map[string]any
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(got, &s); err != nil {
+		t.Fatal(err)
+	}
+	rule := s.Definitions["rule"].Properties
+	for _, p := range []string{".md", ".c", "image/*", "image/png", "text/*", "text/markdown", "\"*\""} {
+		if !slices.Contains(rule["match"].Items.Examples, p) {
+			t.Errorf("match examples lack %s: %v", p, rule["match"].Items.Examples)
+		}
+	}
+	var names []string
+	for _, a := range rule["with"].Items.AnyOf {
+		if n, ok := a["const"].(string); ok {
+			names = append(names, n+" = "+a["description"].(string))
+		} else if a["type"] != "string" {
+			t.Errorf("with items: unexpected %v", a)
+		}
+	}
+	want := []string{"Image Viewer = gui: loupe", "loupe = alias of Image Viewer", "Vim = cmd: vim", "nvim = cmd: nvim", "xdg-open = gui: " + c.Apps["xdg-open"].value}
+	if !slices.Equal(names, want) {
+		t.Errorf("with names = %q, want %q", names, want)
+	}
+	if len(rule["with"].Items.AnyOf) != len(want)+1 {
+		t.Errorf("with items take no other string: %v", rule["with"].Items.AnyOf)
+	}
+}
+
+// TestWriteSchema checks that a schema that is not ouvrir's stays as it is.
+func TestWriteSchema(t *testing.T) {
+	dir := t.TempDir()
+	path, other := filepath.Join(dir, "config.yaml"), filepath.Join(dir, "config.schema.json")
+	if err := os.WriteFile(other, []byte(`{"title": "another tool"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now() // a backup per second: each write a second later
+	if _, err := writeConfig(path, []byte(modeline()+"apps: { nvim: nvim }\n"), now); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, other); got != `{"title": "another tool"}` {
+		t.Errorf("the schema of another tool became %.80q", got)
+	}
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	// Without the modeline, the configuration names another schema: none is written.
+	if _, err := writeConfig(path, []byte("apps: { nvim: nvim }\n"), now.Add(time.Second)); err != nil || fileExists(other) {
+		t.Errorf("writeConfig() without the modeline = %v, wrote the schema: %v", err, fileExists(other))
+	}
+	if _, err := writeConfig(path, []byte(modeline()+"apps: { nvim: nvim }\n"), now.Add(2*time.Second)); err != nil || !strings.Contains(readFile(t, other), `"const": "nvim"`) {
+		t.Errorf("writeConfig() = %v, want a schema that offers nvim", err)
+	}
+}
+
 func readFile(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -730,9 +815,21 @@ func TestInit(t *testing.T) {
 	if err := Init(true, dir, Options{Out: io.Discard, Err: io.Discard}); err == nil || !strings.Contains(err.Error(), "is a directory") {
 		t.Errorf("Init(directory) = %v, want a directory error", err)
 	}
+	// A preview next to another configuration leaves the schema of that one alone.
+	schemaPath, own := filepath.Join(dir, "copies", schemaFile), `{"title": "ouvrir configuration"}`
+	if err := os.WriteFile(schemaPath, []byte(own), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Init(false, filepath.Join(dir, "copies", "other.yaml"), Options{Out: io.Discard, Err: io.Discard}); err != nil || readFile(t, schemaPath) != own {
+		t.Errorf("Init(output) = %v, and must not replace the schema already there", err)
+	}
 	path := filepath.Join(cfg, "ouvrir", "config.yaml")
-	if got, _ := os.ReadFile(path); !strings.HasPrefix(string(got), "# yaml-language-server: $schema=https://") {
-		t.Errorf("modeline = %.80q, want the schema URL", got)
+	if got, _ := os.ReadFile(path); !strings.HasPrefix(string(got), "# yaml-language-server: $schema=./config.schema.json\n") {
+		t.Errorf("modeline = %.80q, want the schema next to it", got)
+	}
+	// The schema next to it completes the applications of the configuration.
+	if got := readFile(t, filepath.Join(cfg, "ouvrir", "config.schema.json")); !strings.Contains(got, `"const": "Éditeur"`) {
+		t.Errorf("config.schema.json does not offer Éditeur:\n%.300s", got)
 	}
 	c, err := loadConfig(path)
 	if err != nil {

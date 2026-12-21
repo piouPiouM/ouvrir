@@ -30,8 +30,9 @@ terminal; without one, pass --yes.
 alone: to edit it before use, or to keep it with your dotfiles. It asks only to
 replace a file, kept as a dated .bak too.
 
-The file starts with a yaml-language-server modeline that points to the schema
-of this release, for editor completion.`,
+The file starts with a yaml-language-server modeline that points to
+config.schema.json, which init writes next to it, for editor completion: see
+ouvrir schema. With --output, a schema already there stays as it is.`,
 		Example: `  ouvrir init -n | less        preview the configuration
   ouvrir init                  write it, after a confirmation
   ouvrir init --yes            write it without asking, as in a script

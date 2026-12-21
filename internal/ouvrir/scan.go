@@ -159,7 +159,11 @@ func Init(yes bool, output string, o Options) error {
 			return fmt.Errorf("%w (or pass --yes)", err)
 		}
 	}
-	backup, err := writeConfig(path, g.data, time.Now())
+	write := writeConfig
+	if output != "" && fileExists(filepath.Join(filepath.Dir(path), schemaFile)) {
+		write = replaceFile // the schema there may be that of another configuration
+	}
+	backup, err := write(path, g.data, time.Now())
 	if err != nil {
 		return err
 	}
@@ -361,8 +365,39 @@ func foldLists(data []byte) ([]byte, error) {
 }
 
 // writeConfig writes data to path, through a link to a dotfiles repository. It returns the backup of the old file, or "" when there was none. Each run makes its own
-// backup: a second run must not replace the backup of a hand-written file.
+// backup: a second run must not replace the backup of a hand-written file. When data starts
+// with the modeline, the schema it names follows: see writeSchema.
 func writeConfig(path string, data []byte, now time.Time) (string, error) {
+	backup, err := replaceFile(path, data, now)
+	if err == nil && bytes.HasPrefix(data, []byte(modeline())) {
+		if err = writeSchema(path, data); err != nil {
+			err = fmt.Errorf("wrote %s, but not its schema: %w", path, err)
+		}
+	}
+	return backup, err
+}
+
+// writeSchema writes the schema of the configuration data next to path, where the editor
+// that opens path finds it, so that it completes the current applications. A file there
+// that is not a schema of ouvrir stays as it is.
+func writeSchema(path string, data []byte) error {
+	p := filepath.Join(filepath.Dir(path), schemaFile)
+	if old, err := os.ReadFile(p); err == nil && !bytes.Contains(old, []byte(`"title": "ouvrir configuration"`)) {
+		return nil
+	}
+	c, err := parseConfig(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	s, err := completeSchema(c)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(p, s, 0o600)
+}
+
+// replaceFile is writeConfig without the schema.
+func replaceFile(path string, data []byte, now time.Time) (string, error) {
 	if p, err := filepath.EvalSymlinks(path); err == nil {
 		path = p
 	}
