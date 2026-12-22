@@ -1,6 +1,7 @@
 package ouvrir
 
 import (
+	"cmp"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -8,75 +9,76 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/samber/lo"
+	"github.com/samber/mo"
+)
+
+// How closely a pattern matches a file, the closest first.
+const (
+	rankName = iota // a file name glob
+	rankMIME        // a MIME type
+	rankGlob        // a MIME glob
+	rankAny         // '*'
 )
 
 // rank returns how closely one of patterns matches a file of MIME type mime and base name
-// base: 0 file name glob, 1 MIME type, 2 MIME glob, 3 '*'. A pattern with a / is a MIME
-// type; a leading . stands for *. ; file names match case-insensitively.
-func rank(patterns []string, mime, base string) (int, bool) {
-	best := -1
-	for _, p := range patterns {
-		r := -1
-		switch {
-		case p == "*":
-			r = 3
-		case strings.Contains(p, "/"):
-			if ok, _ := path.Match(p, mime); ok {
-				r = 1
-				if strings.ContainsAny(p, "*?[") {
-					r = 2
-				}
-			}
-		default:
-			if strings.HasPrefix(p, ".") {
-				p = "*" + p
-			}
-			if ok, _ := path.Match(strings.ToLower(p), strings.ToLower(base)); ok {
-				r = 0
-			}
-		}
-		if r >= 0 && (best < 0 || r < best) {
-			best = r
-		}
+// base, or none when no pattern does.
+func rank(patterns []string, mime, base string) mo.Option[int] {
+	ranks := lo.FilterMap(patterns, func(pattern string, _ int) (int, bool) { return patternRank(pattern, mime, base).Get() })
+	if len(ranks) == 0 {
+		return mo.None[int]()
 	}
-	return best, best >= 0
+	return mo.Some(slices.Min(ranks))
+}
+
+// patternRank is rank for one pattern. One with a / is a MIME type; a leading . stands for
+// *. ; file names match case-insensitively.
+func patternRank(pattern, mime, base string) mo.Option[int] {
+	if pattern == "*" {
+		return mo.Some(rankAny)
+	}
+	if strings.Contains(pattern, "/") {
+		matches, _ := path.Match(pattern, mime)
+		if strings.ContainsAny(pattern, "*?[") {
+			return mo.TupleToOption(rankGlob, matches)
+		}
+		return mo.TupleToOption(rankMIME, matches)
+	}
+	if strings.HasPrefix(pattern, ".") {
+		pattern = "*" + pattern
+	}
+	matches, _ := path.Match(strings.ToLower(pattern), strings.ToLower(base))
+	return mo.TupleToOption(rankName, matches)
 }
 
 // candidates returns the installed applications for a file, each once: best rank first,
 // then in rule order.
 func (c *Config) candidates(mime, base string, installed func(string) bool) []string {
-	var byRank [4][]string
-	for _, r := range c.Rules {
-		if k, ok := rank(r.Match, mime, base); ok {
-			byRank[k] = append(byRank[k], r.With...)
-		}
-	}
-	var names []string
-	for _, ns := range byRank {
-		for _, n := range ns {
-			if !slices.Contains(names, n) && installed(n) {
-				names = append(names, n)
-			}
-		}
-	}
-	return names
+	matching := lo.FilterMap(c.Rules, func(rule Rule, index int) (rankedRule, bool) {
+		closeness, ok := rank(rule.Match, mime, base).Get()
+		return rankedRule{index, closeness}, ok
+	})
+	slices.SortStableFunc(matching, func(a, b rankedRule) int { return cmp.Compare(a.rank, b.rank) })
+	names := lo.FlatMap(matching, func(rule rankedRule, _ int) []string { return c.Rules[rule.index].With })
+	return lo.Filter(lo.Uniq(names), func(name string, _ int) bool { return installed(name) })
 }
 
 // mapParallel returns f of each item, in order, with at most one call per CPU at a time:
 // each MIME tool run takes milliseconds, xdg-mime tens, mostly waiting on its shell script.
 func mapParallel[T any](items []string, f func(string) T) []T {
-	out := make([]T, len(items))
-	sem := make(chan struct{}, runtime.NumCPU())
-	var wg sync.WaitGroup
-	for i, it := range items {
-		sem <- struct{}{}
-		wg.Go(func() {
-			defer func() { <-sem }()
-			out[i] = f(it)
+	results := make([]T, len(items))
+	slots := make(chan struct{}, runtime.NumCPU())
+	var running sync.WaitGroup
+	for index, item := range items {
+		slots <- struct{}{}
+		running.Go(func() {
+			defer func() { <-slots }()
+			results[index] = f(item)
 		})
 	}
-	wg.Wait()
-	return out
+	running.Wait()
+	return results
 }
 
 // mimeTools print the MIME type of a file, best first. gio and xdg-mime read the shared MIME
@@ -103,15 +105,19 @@ func mimeType(file string) string {
 	if err != nil {
 		return ""
 	}
-	s := string(out)
 	if tool[0] == "gio" {
-		// The last one: the uri and local path lines before it hold the file name.
-		const key = "standard::content-type:"
-		i := strings.LastIndex(s, key)
-		if i < 0 {
-			return ""
-		}
-		s = s[i+len(key):]
+		return gioType(string(out))
 	}
-	return strings.TrimSpace(s)
+	return strings.TrimSpace(string(out))
+}
+
+// gioType returns the MIME type in the output of gio info, or "". The last one: the uri and
+// local path lines before it hold the file name.
+func gioType(info string) string {
+	const key = "standard::content-type:"
+	at := strings.LastIndex(info, key)
+	if at < 0 {
+		return ""
+	}
+	return strings.TrimSpace(info[at+len(key):])
 }

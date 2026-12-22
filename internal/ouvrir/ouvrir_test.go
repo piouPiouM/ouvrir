@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/samber/mo"
 	"golang.org/x/sys/unix"
 )
 
@@ -102,7 +103,7 @@ func TestRank(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := rank(tt.patterns, tt.mime, tt.base)
+			got, ok := rank(tt.patterns, tt.mime, tt.base).Get()
 			if ok != tt.ok || (ok && got != tt.want) {
 				t.Errorf("rank() = %d, %v; want %d, %v", got, ok, tt.want, tt.ok)
 			}
@@ -1035,7 +1036,7 @@ rules:
 		t.Run(tt.name, func(t *testing.T) {
 			c := mustParse(t, yaml)
 			def := c.candidates(tt.mime, tt.base, installed)[0]
-			i := c.adopt(tt.mime, tt.base, "X", def, tt.first)
+			i := c.adopt(tt.mime, tt.base, "X", def, tt.first).OrElse(-1)
 			if i != tt.index || strings.Join(c.Rules[i].With, " ") != tt.with {
 				t.Errorf("adopt() = rule %d with %v, want rule %d with %s", i, c.Rules[i].With, tt.index, tt.with)
 			}
@@ -1053,7 +1054,7 @@ rules:
 		with  string
 	}{{true, "X loupe"}, {false, "loupe X"}} {
 		c := mustParse(t, "apps: { loupe: loupe, X: x }\nrules:\n  - match: [image/jpeg, image/png]\n    with: [loupe]\n")
-		i := c.adopt("image/png", "a.png", "X", "loupe", tt.first)
+		i := c.adopt("image/png", "a.png", "X", "loupe", tt.first).OrElse(-1)
 		if i != 0 || strings.Join(c.Rules[0].Match, " ") != "image/png" || strings.Join(c.Rules[0].With, " ") != tt.with || strings.Join(c.Rules[1].With, " ") != "loupe" {
 			t.Errorf("adopt() of a shared rule = %d, rules %v, want image/png with %s before it", i, c.Rules, tt.with)
 		}
@@ -1070,11 +1071,11 @@ rules:
 		}
 	}
 	// A rule whose patterns all match the file is its own.
-	if c := mustParse(t, "apps: { X: x }\nrules: [{ match: [text/markdown, .md], with: [xdg-open] }]"); c.adopt("text/markdown", "a.md", "X", "xdg-open", true) != 0 || len(c.Rules) != 2 {
+	if c := mustParse(t, "apps: { X: x }\nrules: [{ match: [text/markdown, .md], with: [xdg-open] }]"); c.adopt("text/markdown", "a.md", "X", "xdg-open", true) != mo.Some(0) || len(c.Rules) != 2 {
 		t.Errorf("adopt() split a rule that matches only the file: %v", c.Rules)
 	}
 	for _, base := range []string{"Makefile", "a.*", "a.[md]", "a.m?", `a.\*`} {
-		if c := mustParse(t, yaml); c.adopt("", base, "X", "bat", false) != -1 {
+		if c := mustParse(t, yaml); c.adopt("", base, "X", "bat", false).IsPresent() {
 			t.Errorf("adopt(%q) without a type, nor a plain extension, must change nothing", base)
 		}
 	}

@@ -172,8 +172,8 @@ func (c *Config) pickAll(groups []*group, pick func(*group) (choice, error)) ([]
 			ruled := false
 			for k, f := range g.files {
 				n := len(c.Rules)
-				i := c.adopt(g.mimes[k], filepath.Base(f), name, g.names[0], first)
-				if i < 0 {
+				i, ok := c.adopt(g.mimes[k], filepath.Base(f), name, g.names[0], first).Get()
+				if !ok {
 					e.untyped = append(e.untyped, f)
 					continue
 				}
