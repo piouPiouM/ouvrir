@@ -117,7 +117,7 @@ func OpenWith(name string, files []string, o Options) error {
 // installedApp returns the name of the application that has this name or alias, case aside.
 // It fails when the configuration has none, or when it is not installed.
 func (c *Config) installedApp(name string) (string, error) {
-	key, ok := c.appNamed(name)
+	key, ok := c.appNamed(name).Get()
 	if !ok {
 		return "", fmt.Errorf("unknown app %q: ouvrir check lists them", name)
 	}

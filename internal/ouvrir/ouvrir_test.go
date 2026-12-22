@@ -171,7 +171,7 @@ rules: [{ match: [.md], with: [vim, Vim, Y, y, w] }]
 	if got, want := c.Rules[0].With, []string{"vim", "Vim", "x", "y", "z"}; !slices.Equal(got, want) {
 		t.Errorf("with = %q, want %q", got, want)
 	}
-	if n, _ := c.appNamed("VIM"); n != "vim" {
+	if n, _ := c.appNamed("VIM").Get(); n != "vim" {
 		t.Errorf("appNamed(VIM) = %q, want vim", n)
 	}
 }
@@ -656,7 +656,7 @@ func TestPickAll(t *testing.T) {
 	if err != nil || len(e.apps)+len(e.rules)+len(e.added) != 0 {
 		t.Errorf("enter on another application: changes %+v, %v, want none", e, err)
 	}
-	if _, ok := c.appNamed("loupe"); !ok {
+	if c.appNamed("loupe").IsAbsent() {
 		t.Error("the new application must be in the configuration, to open the files")
 	}
 	// Two applications of one name, suggested for two types: the second gets a name of its own.

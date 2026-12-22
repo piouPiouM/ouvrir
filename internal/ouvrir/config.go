@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/samber/mo"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -161,7 +162,7 @@ func parseConfig(r io.Reader) (*Config, error) {
 		}
 		c.Apps[name] = a
 	}
-	if !slices.ContainsFunc(slices.Collect(maps.Keys(c.Apps)), func(n string) bool { return strings.EqualFold(n, "xdg-open") }) {
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(c.Apps)), isXDGOpen) {
 		// Without xdg-utils, the opener of GLib or KDE, which reads one file per run. Not
 		// kioclient exec nor exo-open: they run the executable or the launcher they open.
 		run, _ := firstFound([]string{"xdg-open"}, []string{"gio", "open"}, []string{"kde-open"}, []string{"kde-open5"})
@@ -176,17 +177,19 @@ func parseConfig(r io.Reader) (*Config, error) {
 			return nil, fmt.Errorf("rule %d: needs match and with", i+1)
 		}
 		for j, name := range r.With {
-			key, ok := c.appNamed(name)
+			key, ok := c.appNamed(name).Get()
 			if !ok {
 				return nil, fmt.Errorf("rule %d: unknown app %q: define it under apps", i+1, name)
 			}
 			r.With[j] = key
 		}
 	}
-	xdgOpen, _ := c.appNamed("xdg-open")
-	c.Rules = append(c.Rules, Rule{Match: []string{"*"}, With: []string{xdgOpen}})
+	c.Rules = append(c.Rules, Rule{Match: []string{"*"}, With: []string{c.appNamed("xdg-open").OrEmpty()}})
 	return c, nil
 }
+
+// isXDGOpen reports whether name is that of the last application of every file.
+func isXDGOpen(name string) bool { return strings.EqualFold(name, "xdg-open") }
 
 // index returns the names of the applications of c and their aliases: see nameIndex.
 func (c *Config) index() (map[string]string, error) {
@@ -226,16 +229,16 @@ func nameIndex(aliases map[string]string) (map[string]string, error) {
 }
 
 // named returns the application called name in names, of nameIndex, case aside.
-func named(names map[string]string, name string) (string, bool) {
-	if n, ok := names[name]; ok {
-		return n, true
+func named(names map[string]string, name string) mo.Option[string] {
+	if app, ok := names[name]; ok {
+		return mo.Some(app)
 	}
-	n, ok := names[strings.ToLower(name)]
-	return n, ok
+	app, ok := names[strings.ToLower(name)]
+	return mo.TupleToOption(app, ok)
 }
 
 // appNamed returns the name of the application called name, or with that alias, case aside.
-func (c *Config) appNamed(name string) (string, bool) { return named(c.names, name) }
+func (c *Config) appNamed(name string) mo.Option[string] { return named(c.names, name) }
 
 // clone returns a copy of c, for the picks, that adding applications to c leaves as it is.
 func (c *Config) clone() *Config {

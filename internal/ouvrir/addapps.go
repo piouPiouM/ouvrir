@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samber/mo"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -164,7 +165,7 @@ func applies(c, old *Config, e configEdit) bool {
 		rules = slices.Insert(rules, i, e.added[i]...)
 	}
 	rules = slices.DeleteFunc(rules, func(r Rule) bool { return len(r.With) == 0 })
-	if slices.ContainsFunc(e.removed, func(n string) bool { return strings.EqualFold(n, "xdg-open") }) {
+	if slices.ContainsFunc(e.removed, isXDGOpen) {
 		// parseConfig adds its own back, and names it in the last rule.
 		apps["xdg-open"], rules[len(rules)-1] = c.Apps["xdg-open"], c.Rules[len(c.Rules)-1]
 	}
@@ -321,7 +322,7 @@ func setWith(data []byte, i int, old *Config, names []string) ([]byte, error) {
 	written, unused := make([]string, len(names)), slices.Clone(with.Content)
 	for k, n := range names {
 		written[k] = n
-		if j := slices.IndexFunc(unused, func(item *yaml.Node) bool { key, ok := old.appNamed(item.Value); return ok && key == n }); j >= 0 {
+		if j := slices.IndexFunc(unused, func(item *yaml.Node) bool { return old.appNamed(item.Value) == mo.Some(n) }); j >= 0 {
 			written[k] = unused[j].Value
 			unused = slices.Delete(unused, j, j+1)
 		}
@@ -358,7 +359,7 @@ func setItems(lines []string, with *yaml.Node, old *Config, names []string) ([]b
 	for _, item := range with.Content {
 		above += strings.Join(lines[next:item.Line-1], "")
 		next = item.Line
-		if n, ok := old.appNamed(item.Value); ok && slices.Contains(names, n) {
+		if n, ok := old.appNamed(item.Value).Get(); ok && slices.Contains(names, n) {
 			kept[n], above = append(kept[n], above+lines[item.Line-1]), ""
 		}
 	}

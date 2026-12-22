@@ -138,7 +138,7 @@ func shortenKeys(data []byte, doc *yaml.Node) ([]byte, []string, error) {
 		}
 	}
 	renamed := func(name string) string {
-		if n, ok := named(names, name); ok {
+		if n, ok := named(names, name).Get(); ok {
 			return keys[n]
 		}
 		return name // xdg-open, which needs no definition, or an unknown one

@@ -434,14 +434,14 @@ func (c *Config) keyed(apps []foundApp) map[string]App {
 	out := map[string]App{}
 	for _, a := range apps {
 		key, name := short(a), machineName(a.name)
-		_, taken := c.appNamed(key)
+		taken := c.appNamed(key).IsPresent()
 		if taken || slices.ContainsFunc(apps, func(o foundApp) bool {
 			return o.name != a.name && (machineName(o.name) == key || short(o) == key)
 		}) {
 			key = name
 		}
 		for {
-			_, named := c.appNamed(key)
+			named := c.appNamed(key).IsPresent()
 			if _, dup := out[key]; !named && !dup {
 				break
 			}
@@ -586,7 +586,7 @@ func (c *Config) known(entries, files []foundApp) []foundApp {
 				continue
 			}
 			for {
-				_, named := c.appNamed(a.name)
+				named := c.appNamed(a.name).IsPresent()
 				if !named && !taken[strings.ToLower(a.name)] {
 					break
 				}
