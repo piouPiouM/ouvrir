@@ -151,7 +151,7 @@ func mayJoinArgs(program string) bool {
 }
 
 // inTerminal reports whether ouvrir runs in a terminal, where terminal applications run
-// too. A variable: tests pin it.
+// too.
 var inTerminal = sync.OnceValue(func() bool {
 	return inForeground(os.Stdin.Fd()) || inForeground(os.Stdout.Fd())
 })
