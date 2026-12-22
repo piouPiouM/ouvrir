@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"image/color"
 	"os"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -15,28 +14,32 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/samber/lo"
 )
 
 // pick asks on the terminal which application opens the files of g: one of its names, the
 // default first, or one it suggests. With the suggestions, a shows the other applications.
 func (c *Config) pick(g *group) (choice, error) {
-	rows := make([]foundApp, len(g.names))
-	for i, n := range g.names {
-		a := c.Apps[n]
-		rows[i] = foundApp{App: a, name: n, title: cmp.Or(a.Title, n), configured: true}
-		if a.kind == "desktop" || a.kind == "flatpak" {
-			rows[i].id = a.value
-		}
-	}
-	l := newPickList(append(rows, g.suggested...), g.files)
+	rows := lo.Map(g.names, func(name string, _ int) foundApp { return c.pickRow(name) })
+	list := newPickList(append(rows, g.suggested...), g.files)
 	if c.Settings.suggests() {
-		l.more = func() []foundApp { return c.others(g.names, g.suggested) } // may outlive the list: nothing writes to c
+		list.more = func() []foundApp { return c.others(g.names, g.suggested) } // may outlive the list: nothing writes to c
 	}
-	l, err := runList(l, "pick")
+	list, err := runList(list, "pick")
 	if err != nil {
 		return choice{}, err
 	}
-	return choice{app: l.rows[l.cursor], save: l.save, first: l.first}, nil
+	return choice{app: list.rows[list.cursor], save: list.save, first: list.first}, nil
+}
+
+// pickRow returns the application name of c as the pick shows it.
+func (c *Config) pickRow(name string) foundApp {
+	app := c.Apps[name]
+	row := foundApp{App: app, name: name, title: cmp.Or(app.Title, name), configured: true}
+	if app.kind == "desktop" || app.kind == "flatpak" {
+		row.id = app.value
+	}
+	return row
 }
 
 // pickJSON is one pick: the files that share it and their applications, the default first.
@@ -52,41 +55,38 @@ type appJSON struct {
 }
 
 // PrintPicks prints the picks that Open would ask for, as JSON, and opens nothing.
-func PrintPicks(files []string, o Options) error {
-	for _, f := range files {
-		// json would replace the bytes, and the script would open another file.
-		if !utf8.ValidString(f) {
-			return fmt.Errorf("%q: not UTF-8, JSON cannot hold this file name", f)
-		}
+func PrintPicks(files []string, opts Options) error {
+	// json would replace the bytes, and the script would open another file.
+	if file, found := lo.Find(files, func(file string) bool { return !utf8.ValidString(file) }); found {
+		return fmt.Errorf("%q: not UTF-8, JSON cannot hold this file name", file)
 	}
-	c, err := load()
+	config, err := loadFor(opts)
 	if err != nil {
 		return err
 	}
-	c.here = o.Terminal.here()
-	groups, err := c.group(files, true, mimeType, nil, o.Err)
+	groups, err := config.group(files, true, mimeType, nil, opts.Err)
 	if err != nil {
 		return err
 	}
-	picks := make([]pickJSON, len(groups))
-	for i, g := range groups {
-		picks[i].Files = g.files
-		for _, n := range g.names {
-			a := c.Apps[n]
-			picks[i].Apps = append(picks[i].Apps, appJSON{Name: n, Kind: a.kind, Value: a.value})
-		}
-	}
-	e := json.NewEncoder(o.Out)
-	e.SetEscapeHTML(false)
-	e.SetIndent("", "  ")
-	return e.Encode(picks)
+	encoder := json.NewEncoder(opts.Out)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(lo.Map(groups, func(group *group, _ int) pickJSON {
+		return pickJSON{Files: group.files, Apps: lo.Map(group.names, config.describe)}
+	}))
+}
+
+// describe returns the application name of c for the scripts.
+func (c *Config) describe(name string, _ int) appJSON {
+	app := c.Apps[name]
+	return appJSON{Name: name, Kind: app.kind, Value: app.value}
 }
 
 // confirm asks a yes or no question on the terminal, no by default.
 func confirm(flag, title, description string) (bool, error) {
-	ok := false
-	err := ask(flag, huh.NewConfirm().Title(title).Description(description).Value(&ok))
-	return ok, err
+	yes := false
+	err := ask(flag, huh.NewConfirm().Title(title).Description(description).Value(&yes))
+	return yes, err
 }
 
 // confirmWrite asks before the command flag writes a file, and fails unless the answer is yes.
@@ -101,15 +101,23 @@ func confirmWrite(flag, title, description string) error {
 	return nil
 }
 
-// ask runs a form of one field on /dev/tty, so it works with stdin or stdout redirected.
-// flag names the option that needs the terminal, for the error.
-func ask(flag string, field huh.Field) error {
+// openTerminal opens the terminal, whatever stdin and stdout are. flag names the command or
+// option that needs it, for the error.
+func openTerminal(flag string) (*os.File, error) {
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return fmt.Errorf("%s needs a terminal: %w", flag, err)
+		return nil, fmt.Errorf("%s needs a terminal: %w", flag, err)
+	}
+	return tty, nil
+}
+
+// ask runs a form of one field on the terminal: see openTerminal.
+func ask(flag string, field huh.Field) error {
+	tty, err := openTerminal(flag)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = tty.Close() }() // the answer is already read: nothing to lose
-	keys := huh.NewDefaultKeyMap()
 	// huh never asks the terminal for its background, so it always picks the light palette.
 	line, dark := currentLine(tty)
 	width := 0
@@ -117,21 +125,23 @@ func ask(flag string, field huh.Field) error {
 	// huh cancels with an interrupt, which skips the last render and leaves the form on
 	// screen: quit instead, huh still returns ErrUserAborted. A real SIGINT stays one.
 	clearOnCancel := tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
-		// esc cancels, as in fzf, unless the field has a use for it: to leave its filter.
-		if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "esc" && !slices.ContainsFunc(field.KeyBinds(), func(b key.Binding) bool { return key.Matches(k, b) }) {
-			return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
-		}
-		if size, ok := msg.(tea.WindowSizeMsg); ok {
-			width = size.Width
-		}
-		if _, ok := msg.(tea.InterruptMsg); ok && form.State == huh.StateAborted {
-			return tea.QuitMsg{}
+		switch msg := msg.(type) {
+		case tea.KeyPressMsg:
+			if cancels(msg, field) {
+				return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+			}
+		case tea.WindowSizeMsg:
+			width = msg.Width
+		case tea.InterruptMsg:
+			if form.State == huh.StateAborted {
+				return tea.QuitMsg{}
+			}
 		}
 		return msg
 	})
 	err = form.
 		WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return pickTheme(dark, line, width) })).
-		WithKeyMap(keys).
+		WithKeyMap(huh.NewDefaultKeyMap()).
 		WithProgramOptions(clearOnCancel). // first: it replaces the options WithInput and WithOutput add
 		WithInput(tty).
 		WithOutput(tty).
@@ -142,44 +152,48 @@ func ask(flag string, field huh.Field) error {
 	return err
 }
 
+// cancels reports whether pressed cancels the form of field: esc, as in fzf, unless the
+// field has a use for it: to leave its filter.
+func cancels(pressed tea.KeyPressMsg, field huh.Field) bool {
+	used := lo.SomeBy(field.KeyBinds(), func(binding key.Binding) bool { return key.Matches(pressed, binding) })
+	return pressed.String() == "esc" && !used
+}
+
 // pickTheme is the theme of the forms, with the background line over the whole current line
 // of a list, in a terminal of this width: 0 while it is not known.
 func pickTheme(dark bool, line color.Color, width int) *huh.Styles {
-	t := huh.ThemeCatppuccin(dark)
-	f := &t.Focused
-	f.SelectSelector = f.SelectSelector.Background(line)
-	f.SelectedOption = f.SelectedOption.Background(line).
-		Width(max(0, width-f.Base.GetHorizontalFrameSize()-lipgloss.Width(f.SelectSelector.String())))
-	return t
+	theme := huh.ThemeCatppuccin(dark)
+	focused := &theme.Focused
+	focused.SelectSelector = focused.SelectSelector.Background(line)
+	focused.SelectedOption = focused.SelectedOption.Background(line).
+		Width(max(0, width-focused.Base.GetHorizontalFrameSize()-lipgloss.Width(focused.SelectSelector.String())))
+	return theme
 }
 
 // currentLine returns the background of the current line of a list, and whether the terminal
 // is dark. No fixed color stands out in every theme: it is made from the background the
 // terminal reports, or black when it does not answer.
 func currentLine(tty *os.File) (line color.Color, dark bool) {
-	bg, err := lipgloss.BackgroundColor(tty, tty)
-	if err != nil || bg == nil {
-		bg = color.Black
+	background, err := lipgloss.BackgroundColor(tty, tty)
+	if err != nil || background == nil {
+		background = color.Black
 	}
-	dark = tea.BackgroundColorMsg{Color: bg}.IsDark()
-	return highlight(bg, dark), dark
+	dark = tea.BackgroundColorMsg{Color: background}.IsDark()
+	return highlight(background, dark), dark
 }
 
-// highlight moves bg a seventh of the way to white, or to black for a light one: enough to
+// highlight moves background a seventh of the way to white, or to black for a light one: enough to
 // see the line, and the text colors of the theme stay readable on it.
-func highlight(bg color.Color, dark bool) color.Color {
-	return lipgloss.Blend1D(8, bg, lipgloss.LightDark(dark)(color.Black, color.White))[1]
+func highlight(background color.Color, dark bool) color.Color {
+	return lipgloss.Blend1D(8, background, lipgloss.LightDark(dark)(color.Black, color.White))[1]
 }
 
-// listFiles returns the files one per line, the first n only, as shown.
-func listFiles(files []string, n int) string {
-	shownFiles := make([]string, min(len(files), n))
-	for i := range shownFiles {
-		shownFiles[i] = shown(files[i])
+// listFiles returns the files one per line, the first limit only, as shown.
+func listFiles(files []string, limit int) string {
+	names := lo.Map(files[:min(len(files), limit)], func(file string, _ int) string { return shown(file) })
+	list := strings.Join(names, "\n")
+	if len(files) > limit {
+		list += fmt.Sprintf("\n… %d more", len(files)-limit)
 	}
-	s := strings.Join(shownFiles, "\n")
-	if len(files) > n {
-		s += fmt.Sprintf("\n… %d more", len(files)-n)
-	}
-	return s
+	return list
 }

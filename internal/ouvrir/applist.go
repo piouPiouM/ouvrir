@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
-	"os"
 	"slices"
 	"strings"
 
@@ -110,9 +109,9 @@ func (l appList) changes() (added []foundApp, removed []string) {
 
 // runList shows l on the terminal until it closes. flag names the command, for the error.
 func runList(l appList, flag string) (appList, error) {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	tty, err := openTerminal(flag)
 	if err != nil {
-		return l, fmt.Errorf("%s needs a terminal: %w", flag, err)
+		return l, err
 	}
 	defer func() { _ = tty.Close() }() // the answer is already read: nothing to lose
 	l.line, _ = currentLine(tty)
