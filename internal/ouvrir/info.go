@@ -11,6 +11,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/samber/lo"
+	"github.com/samber/mo"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -116,58 +117,91 @@ func reportOptions(app foundApp, report io.Writer) error {
 
 // Scan asks which applications of this machine to add to the configuration, and adds them.
 func Scan(opts Options) error {
-	path, err := ConfigPath()
+	scan, err := mo.Ok(configScan{}).
+		Map(configScan.locate).
+		Map(configScan.search).
+		Get()
 	if err != nil {
 		return err
 	}
-	config, err := loadConfig(path)
-	if err != nil {
-		return err
-	}
-	found := config.scan()
-	if len(found) == 0 {
+	if len(scan.found) == 0 {
 		_, err := fmt.Fprintln(opts.Out, "No application found.")
 		return err
 	}
-	added, removed, err := pickApps(found)
-	if err != nil {
-		return err
-	}
-	if len(removed) > 0 && !config.Settings.Scan.RemoveWithoutConfirmation {
-		removed, err = confirmRemoval(removed, len(added))
-	}
-	if err != nil {
-		return err
-	}
-	if len(added) == 0 && len(removed) == 0 {
-		_, err := fmt.Fprintln(opts.Out, "Nothing changed: the configuration is unchanged.")
-		return err
-	}
-	edit := config.removal(removed)
-	edit.apps = config.keyed(added)
-	return saveScan(path, edit, opts)
+	return mo.Ok(scan).
+		Map(configScan.pick).
+		Map(configScan.confirm).
+		Map(tap(func(scan configScan) error { return scan.save(opts) })).
+		Error()
 }
 
-// confirmRemoval asks whether to remove the applications names from the configuration, when
-// added others join it. It returns those to remove: none after a no.
-func confirmRemoval(names []string, added int) ([]string, error) {
+// configScan is a scan of this machine for a configuration, as its steps fill it.
+type configScan struct {
+	path    string
+	config  *Config
+	found   []foundApp
+	added   []foundApp // those to add
+	removed []string   // the names of those to remove
+}
+
+// locate finds the path of the configuration file.
+func (s configScan) locate() (configScan, error) {
+	path, err := ConfigPath()
+	s.path = path
+	return s, err
+}
+
+// search reads the configuration, and finds the applications of this machine.
+func (s configScan) search() (configScan, error) {
+	config, err := loadConfig(s.path)
+	if err != nil {
+		return s, err
+	}
+	s.config, s.found = config, config.scan()
+	return s, nil
+}
+
+// pick asks which applications the configuration is to have.
+func (s configScan) pick() (configScan, error) {
+	added, removed, err := pickApps(s.found)
+	s.added, s.removed = added, removed
+	return s, err
+}
+
+// confirm asks whether to remove the applications to remove, unless the settings say not to
+// ask. A no keeps them.
+func (s configScan) confirm() (configScan, error) {
+	if len(s.removed) == 0 || s.config.Settings.Scan.RemoveWithoutConfirmation {
+		return s, nil
+	}
 	what := "applications"
-	if len(names) == 1 {
+	if len(s.removed) == 1 {
 		what = "application"
 	}
 	no := " No keeps them."
-	if added > 0 {
-		no = fmt.Sprintf(" No keeps them, and still adds the %d selected.", added)
+	if len(s.added) > 0 {
+		no = fmt.Sprintf(" No keeps them, and still adds the %d selected.", len(s.added))
 	}
-	yes, err := confirm("scan", fmt.Sprintf("Remove %d %s from the configuration: %s?", len(names), what, shownList(names)),
+	yes, err := confirm("scan", fmt.Sprintf("Remove %d %s from the configuration: %s?", len(s.removed), what, shownList(s.removed)),
 		"Their rules lose them, and a rule left without any goes too. The current file is kept next to it, as a dated .bak file."+no)
-	switch {
-	case errors.Is(err, huh.ErrUserAborted):
-		return nil, errCancelled
-	case err != nil || !yes:
-		return nil, err
+	if errors.Is(err, huh.ErrUserAborted) {
+		return s, errCancelled
 	}
-	return names, nil
+	if !yes {
+		s.removed = nil
+	}
+	return s, err
+}
+
+// save makes the changes to the configuration, if any.
+func (s configScan) save(opts Options) error {
+	if len(s.added) == 0 && len(s.removed) == 0 {
+		_, err := fmt.Fprintln(opts.Out, "Nothing changed: the configuration is unchanged.")
+		return err
+	}
+	edit := s.config.removal(s.removed)
+	edit.apps = s.config.keyed(s.added)
+	return saveScan(s.path, edit, opts)
 }
 
 // saveScan makes the change edit of the scan to the configuration file at path, created if

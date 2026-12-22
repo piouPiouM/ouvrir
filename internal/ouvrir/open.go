@@ -79,17 +79,15 @@ func Open(files []string, pick bool, opts Options) error {
 	if pick && config.Settings.suggests() {
 		suggest = config.suggestions
 	}
-	groups, err := config.group(files, pick, mimeType, suggest, opts.Err)
-	if err != nil {
-		return err
-	}
-	if pick {
-		groups, err = config.pickAndSave(groups, opts)
-	}
-	if err != nil {
-		return err
-	}
-	return config.open(groups, opts)
+	return mo.TupleToResult(config.group(files, pick, mimeType, suggest, opts.Err)).
+		Map(func(groups []*group) ([]*group, error) {
+			if !pick {
+				return groups, nil
+			}
+			return config.pickAndSave(groups, opts)
+		}).
+		Map(tap(func(groups []*group) error { return config.open(groups, opts) })).
+		Error()
 }
 
 // pickAndSave asks for the application of each group, and saves the choices to keep. It
