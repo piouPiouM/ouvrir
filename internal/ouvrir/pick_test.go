@@ -481,6 +481,15 @@ stderr: Without -n, would update HOME/.config/ouvrir/config.yaml: added zed; zed
 	}
 }
 
+// TestPickFilterKeepsCurrent checks that the filter leaves the cursor on its application.
+func TestPickFilterKeepsCurrent(t *testing.T) {
+	t.Parallel()
+	m := newMachine(t, viewerTools, viewers)
+	m.write(t, configFile, "apps: { edit: nvim, page: bat }\nrules: [{ match: [.md], with: [edit, page] }]\n")
+	got := m.terminal(t, "pick -n a.md", false, step{wait: "esc cancel", keys: "G/e" + enter + enter}) // all four names have an e
+	same(t, "pick", got.report(), "Zed: gio launch HOME/system/applications/org.example.Zed.desktop HOME/work/a.md &\n")
+}
+
 // TestPickChangedSince checks that a configuration edited during the pick keeps the edit: the
 // file opens, and ouvrir says that it saved nothing.
 func TestPickChangedSince(t *testing.T) {
@@ -558,6 +567,9 @@ func TestPickScreen(t *testing.T) {
 				if strings.Contains(got.screen, absent) {
 					t.Errorf("the screen has %q:\n%q", absent, got.screen)
 				}
+			}
+			if closed := strings.HasSuffix(tt.steps[len(tt.steps)-1].keys, enter); !closed && got.status != 130 {
+				t.Errorf("status = %d, want 130: %s", got.status, got.stderr)
 			}
 			same(t, "the configuration", m.read(t, configFile), tt.config)
 		})

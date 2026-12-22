@@ -657,6 +657,7 @@ func TestScanScreen(t *testing.T) {
 		"those that take no file": {[]step{{wait: "esc cancel", keys: "a"}, {wait: "takes no file", keys: esc}}, []string{"Settings", "a hide those that take no file"}, nil},
 		"app IDs, sorted by them": {[]step{{wait: "esc cancel", keys: "iss"}, {wait: "org.example.Box", keys: "i" + esc}}, []string{"App ID"}, nil},
 		"selected and removed":    {[]step{{wait: "esc cancel", keys: ctrlA + ctrlA}, {wait: "✗", keys: esc}}, []string{"✗"}, nil},
+		"space without a row":     {[]step{{wait: "esc cancel", keys: "/none" + enter + " " + ctrlC}}, []string{"Add to"}, nil},
 		"filter, then cleared":    {[]step{{wait: "esc cancel", keys: "/vim"}, {wait: "1 of 6", keys: esc}, {wait: "Firefox", keys: esc}}, []string{"enter keep the filter"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
