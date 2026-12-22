@@ -3,6 +3,7 @@ package ouvrir
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/color"
 	"os"
@@ -86,6 +87,18 @@ func confirm(flag, title, description string) (bool, error) {
 	ok := false
 	err := ask(flag, huh.NewConfirm().Title(title).Description(description).Value(&ok))
 	return ok, err
+}
+
+// confirmWrite asks before the command flag writes a file, and fails unless the answer is yes.
+func confirmWrite(flag, title, description string) error {
+	yes, err := confirm(flag, title, description)
+	switch {
+	case errors.Is(err, huh.ErrUserAborted), err == nil && !yes:
+		return errCancelled
+	case err != nil:
+		return fmt.Errorf("%w (or pass --yes)", err)
+	}
+	return nil
 }
 
 // ask runs a form of one field on /dev/tty, so it works with stdin or stdout redirected.

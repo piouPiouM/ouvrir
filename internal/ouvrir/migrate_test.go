@@ -103,18 +103,18 @@ func TestMigratedCumulative(t *testing.T) {
 	// A later change: associations became rules. This ouvrir does not read associations.
 	later := migration{
 		outdated: func(doc *yaml.Node) []string {
-			if key, _, _ := rootKey(doc, "associations"); key != nil {
+			if rootEntry(doc, "associations").IsPresent() {
 				return []string{"associations"}
 			}
 			return nil
 		},
 		apply: func(data []byte, doc *yaml.Node) ([]byte, []string, error) {
-			key, _, _ := rootKey(doc, "associations")
-			if key == nil {
+			entry, found := rootEntry(doc, "associations").Get()
+			if !found {
 				return data, nil, nil
 			}
 			e := &textEdit{text: string(data)}
-			e.replace(key, "rules")
+			e.replace(entry.key, "rules")
 			out, err := e.apply()
 			return out, []string{"associations is now rules"}, err
 		},
