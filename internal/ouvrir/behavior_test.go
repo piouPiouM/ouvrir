@@ -212,8 +212,8 @@ func TestParseExec(t *testing.T) {
 		"":                       "",
 	} {
 		got := ""
-		if env, argv, ok := parseExec(line); ok {
-			got = fmt.Sprint(env, argv)
+		if run, ok := parseExec(line).Get(); ok {
+			got = fmt.Sprint(run.env, run.argv)
 		}
 		if got != want {
 			t.Errorf("parseExec(%q) = %q, want %q", line, got, want)
