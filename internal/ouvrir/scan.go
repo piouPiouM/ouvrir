@@ -243,7 +243,10 @@ func generateConfig(byMime map[string][]string, title func(id string) string) (g
 		return strings.HasPrefix(mime, "x-scheme-handler/") || strings.HasPrefix(mime, "x-content/")
 	})
 	ids := lo.Uniq(lo.FlatMap(mimes, func(mime string, _ int) []string { return byMime[mime] }))
-	titles := lo.PickBy(lo.SliceToMap(ids, func(id string) (string, string) { return id, title(id) }), func(_, title string) bool { return title != "" })
+	titles := lo.FilterSliceToMap(ids, func(id string) (string, string, bool) {
+		name := title(id)
+		return id, name, name != ""
+	})
 	types := lo.FilterMap(mimes, func(mime string, _ int) (openedType, bool) {
 		installed := lo.Filter(lo.Uniq(byMime[mime]), func(id string, _ int) bool { return lo.HasKey(titles, id) })
 		return openedType{mime, installed}, len(installed) > 0
