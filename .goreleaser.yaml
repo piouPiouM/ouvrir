@@ -3,6 +3,11 @@ version: 2
 
 project_name: ouvrir
 
+# The GitHub runners have UPX. Without it, GoReleaser would skip the compression in silence.
+before:
+  hooks:
+    - upx --version
+
 builds:
   - main: ./cmd/ouvrir
     binary: ouvrir
@@ -13,6 +18,11 @@ builds:
     # ouvrir --version reads the version Go stamps from the git tag: no -X needed.
     ldflags: [-s -w]
     mod_timestamp: "{{ .CommitTimestamp }}"
+
+# No lzma: a smaller file, but ouvrir would start in 145 ms instead of 40.
+upx:
+  - enabled: true
+    compress: best
 
 archives:
   - files: [LICENSE, README.md, config.example.yaml]
