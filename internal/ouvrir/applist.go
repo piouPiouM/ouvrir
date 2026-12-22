@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/samber/lo"
 )
 
 // column is a column of the scan list, which it can be sorted by.
@@ -490,6 +491,11 @@ func (l appList) help() string {
 // pad fills s with spaces up to width, in terminal cells.
 func pad(s string, width int) string {
 	return s + strings.Repeat(" ", max(0, width-lipgloss.Width(s)))
+}
+
+// widest returns the width of the widest of texts, in terminal cells.
+func widest(texts []string) int {
+	return lo.Max(lo.Map(texts, func(text string, _ int) int { return lipgloss.Width(text) }))
 }
 
 // containsFold reports whether s contains part, case aside.
