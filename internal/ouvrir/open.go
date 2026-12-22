@@ -3,6 +3,7 @@
 package ouvrir
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -207,6 +208,7 @@ func (c *Config) pickAll(groups []*group, pick func(*group) (choice, error)) ([]
 // add puts the application a in c under a key of its own, and in apps unless nil, and
 // returns the key. One already added keeps its key.
 func (c *Config) add(a foundApp, apps map[string]App) string {
+	a.Title = a.title // as keyed does
 	key := ""
 	for k, b := range c.Apps { // a is not in the configuration: one there is an added one
 		if reflect.DeepEqual(b, a.App) { // the arguments too: another entry may run the same program
@@ -216,10 +218,6 @@ func (c *Config) add(a foundApp, apps map[string]App) string {
 	if key == "" {
 		for k := range c.keyed([]foundApp{a}) {
 			key = k
-		}
-		// Its name was free before the earlier picks: one of them may have taken it since.
-		for _, taken := c.appNamed(key); taken; _, taken = c.appNamed(key) {
-			key += "-" + a.kind
 		}
 		c.Apps[key] = a.App
 		c.names[strings.ToLower(key)] = key
@@ -281,7 +279,8 @@ func save(e configEdit, o Options) error {
 func (c *Config) launchesAtOnce(groups []*group, windows bool) []launch {
 	var detached, waited []launch
 	for _, g := range groups {
-		app, name := c.Apps[g.names[0]], g.names[0]
+		app := c.Apps[g.names[0]]
+		name := cmp.Or(app.Title, g.names[0])
 		inWindows := app.launches(name, g.files, false)
 		for i, l := range app.launches(name, g.files, c.here) {
 			switch {

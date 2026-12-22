@@ -625,13 +625,13 @@ func TestPickAll(t *testing.T) {
 	for _, g := range picked {
 		got = append(got, g.names[0]+": "+strings.Join(g.files, " "))
 	}
-	if want := []string{"b: 1.md 3.md", "c: 2.png", "Loupe: 4.png 5.png 6.png", "editor: 7.txt 8.txt"}; !slices.Equal(got, want) {
+	if want := []string{"b: 1.md 3.md", "c: 2.png", "loupe: 4.png 5.png 6.png", "editor: 7.txt 8.txt"}; !slices.Equal(got, want) {
 		t.Errorf("pickAll() = %q, want %q", got, want)
 	}
-	// Each once, in a new rule for its type: Loupe first, editor after xdg-open.
-	if len(e.apps) != 2 || e.apps["Loupe"].Desktop != "org.gnome.Loupe" || e.apps["editor"].Desktop != "editor" || len(e.rules) != 0 ||
-		len(e.added[1]) != 2 || !slices.Equal(e.added[1][0].With, []string{"Loupe"}) || !slices.Equal(e.added[1][1].With, []string{"xdg-open", "editor"}) ||
-		!slices.Equal(e.defaults, []string{"Loupe"}) {
+	// Each once, in a new rule for its type: loupe first, editor after xdg-open.
+	if len(e.apps) != 2 || e.apps["loupe"].Desktop != "org.gnome.Loupe" || e.apps["loupe"].Title != "Image Viewer" || e.apps["editor"].Desktop != "editor" || len(e.rules) != 0 ||
+		len(e.added[1]) != 2 || !slices.Equal(e.added[1][0].With, []string{"loupe"}) || !slices.Equal(e.added[1][1].With, []string{"xdg-open", "editor"}) ||
+		!slices.Equal(e.defaults, []string{"loupe"}) {
 		t.Errorf("pickAll() changes %+v", e)
 	}
 	// Enter alone changes nothing to save.
@@ -721,6 +721,29 @@ func TestPickAllUnruled(t *testing.T) {
 	}
 	if out, err := editConfig([]byte(yaml), e); err != nil || len(mustParse(t, string(out)).Apps) != len(c.Apps) {
 		t.Errorf("editConfig() = %v\n%s", err, out)
+	}
+}
+
+func TestWarnDeprecated(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	path := filepath.Join(dir, "ouvrir", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for config, want := range map[string]string{
+		"apps: { nvim: nvim }": "",
+		"apps: [":              "", // the command itself reports it
+		"apps: { nvim: nvim, Image Viewer: { gui: loupe, args: [--new], alias: loupe } }": "used by 1 of the apps of the configuration. Make each alias the key,\n" +
+			"there and in the with lists of the rules, and the full name the title. For Image Viewer:\nloupe:\n  title: Image Viewer\n  gui: loupe\n  args:\n    - --new\n",
+	} {
+		if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stderr bytes.Buffer
+		if err := WarnDeprecated(Options{Err: &stderr}); err != nil || !strings.HasSuffix(stderr.String(), want) || (want == "") != (stderr.Len() == 0) {
+			t.Errorf("WarnDeprecated() of %s = %v\n%s", config, err, stderr.String())
+		}
 	}
 }
 
@@ -945,8 +968,8 @@ func TestInit(t *testing.T) {
 		t.Errorf("modeline = %.80q, want the schema next to it", got)
 	}
 	// The schema next to it completes the applications of the configuration.
-	if got := readFile(t, filepath.Join(cfg, "ouvrir", "config.schema.json")); !strings.Contains(got, `"const": "Éditeur"`) {
-		t.Errorf("config.schema.json does not offer Éditeur:\n%.300s", got)
+	if got := readFile(t, filepath.Join(cfg, "ouvrir", "config.schema.json")); !strings.Contains(got, `"const": "editor"`) || !strings.Contains(readFile(t, path), "  editor:\n    title: Éditeur\n") {
+		t.Errorf("config.schema.json does not offer editor, titled Éditeur:\n%.300s", got)
 	}
 	c, err := loadConfig(path)
 	if err != nil {
@@ -954,8 +977,8 @@ func TestInit(t *testing.T) {
 	}
 	all := func(string) bool { return true }
 	for _, tt := range []struct{ mime, base, want string }{
-		{"text/markdown", "a.md", "Éditeur viewer xdg-open"},
-		{"application/pdf", "a.pdf", "viewer Éditeur xdg-open"},
+		{"text/markdown", "a.md", "editor viewer xdg-open"},
+		{"application/pdf", "a.pdf", "viewer editor xdg-open"},
 		{"x-scheme-handler/http", "", "xdg-open"},
 	} {
 		if got := strings.Join(c.candidates(tt.mime, tt.base, all), " "); got != tt.want {
@@ -1306,5 +1329,17 @@ rules:
 	_, err = editConfig([]byte("apps: { \"a\\eb\": a }\n"), configEdit{removed: []string{"a\x1bb"}})
 	if err == nil || strings.Contains(err.Error(), "\x1b") {
 		t.Errorf("editConfig() = %q, want the escape sequence of the name quoted", err)
+	}
+}
+
+func TestDryRunTitle(t *testing.T) {
+	c := mustParse(t, "apps:\n  loupe: { title: Image Viewer, gui: loupe }\n  vim: vim\n")
+	for name, want := range map[string]string{"loupe": "Image Viewer: loupe /a.png &\n", "vim": "vim: vim /a.png\n"} {
+		c.here = true
+		var out strings.Builder
+		launches := c.launchesAtOnce([]*group{{names: []string{name}, files: []string{"/a.png"}}}, false)
+		if err := runAll(launches, Options{DryRun: true, Out: &out}); err != nil || out.String() != want {
+			t.Errorf("dry run of %s = %q, %v, want %q", name, out.String(), err, want)
+		}
 	}
 }

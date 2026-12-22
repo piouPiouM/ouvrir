@@ -105,3 +105,26 @@ func TestTerminalAppWithoutTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestRunDeprecatedAlias(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	path := filepath.Join(dir, "ouvrir", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("apps: { Image Viewer: { gui: loupe, alias: loupe } }"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for args, want := range map[string]int{
+		"check": 1, "info": 1, "info mime a.md": 1, "info app no-such-app": 1, "pick --json a.md": 1,
+		"schema": 0, "-n a.md": 0,
+	} {
+		var stdout, stderr bytes.Buffer
+		run(strings.Fields(args), &stdout, &stderr)
+		if n := strings.Count(stderr.String(), "alias is deprecated"); n != want {
+			t.Errorf("ouvrir %s: %d messages, want %d: %s", args, n, want, stderr.String())
+		}
+	}
+}

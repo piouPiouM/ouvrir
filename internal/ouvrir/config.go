@@ -1,6 +1,7 @@
 package ouvrir
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -56,6 +57,7 @@ type Rule struct {
 
 // App is one way to open files. Exactly one of the kind fields, Cmd to Desktop, is set.
 type App struct {
+	Title    string            `yaml:"title"` // the full name, as the menus show it
 	Cmd      string            `yaml:"cmd"`
 	GUI      string            `yaml:"gui"`
 	Shell    string            `yaml:"shell"`
@@ -65,7 +67,7 @@ type App struct {
 	Args     []string          `yaml:"args"`
 	Env      map[string]string `yaml:"env"`
 	Each     bool              `yaml:"each"`
-	Alias    string            `yaml:"alias"` // another name for the rules
+	Alias    string            `yaml:"alias"` // deprecated: another name for the rules
 
 	kind, value string // the kind field set, and its value
 }
@@ -201,6 +203,29 @@ func (c *Config) index() (map[string]string, error) {
 		names[strings.ToLower(alias)] = n
 	}
 	return names, nil
+}
+
+// WarnDeprecated tells how to replace the aliases of the configuration, if any. A
+// configuration that does not load is left to the commands that need it.
+func WarnDeprecated(o Options) error {
+	c, err := load()
+	if err != nil {
+		return nil
+	}
+	old := slices.DeleteFunc(slices.Sorted(maps.Keys(c.Apps)), func(n string) bool { return c.Apps[n].Alias == "" })
+	if len(old) == 0 {
+		return nil
+	}
+	a := c.Apps[old[0]]
+	key := a.Alias
+	a.Title, a.Alias = cmp.Or(a.Title, old[0]), ""
+	example, err := marshalApps(map[string]App{key: a}, 2)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(o.Err, "ouvrir: alias is deprecated, and used by %d of the apps of the configuration. Make each alias the key,\n"+
+		"there and in the with lists of the rules, and the full name the title. For %s:\n%s", len(old), shown(old[0]), example)
+	return err
 }
 
 // appNamed returns the name of the application called name, or with that alias, case aside.

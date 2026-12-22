@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"charm.land/huh/v2"
@@ -196,8 +195,8 @@ type generated struct {
 }
 
 // generateConfig returns a configuration with one desktop app per installed desktop ID,
-// and one rule per list of apps, with the MIME types that use it. title returns the name of
-// an application, its key, or "" when it is not installed. URL schemes and volume contents
+// and one rule per list of apps, with the MIME types that use it. title returns the full
+// name of an application, or "" when it is not installed. URL schemes and volume contents
 // are left out: ouvrir opens files.
 func generateConfig(byMime map[string][]string, title func(id string) string) (generated, error) {
 	type rule struct {
@@ -205,8 +204,8 @@ func generateConfig(byMime map[string][]string, title func(id string) string) (g
 		With  []string `yaml:"with"`
 	}
 	type app struct {
+		Title   string `yaml:"title"`
 		Desktop string `yaml:"desktop"`
-		Alias   string `yaml:"alias,omitempty"`
 	}
 	out := struct {
 		Apps  map[string]app `yaml:"apps"`
@@ -239,12 +238,12 @@ func generateConfig(byMime map[string][]string, title func(id string) string) (g
 		}
 		byList[key].Match = append(byList[key].Match, mime)
 	}
-	keys := appKeys(titles)
-	aliases := appAliases(titles, keys)
+	maps.DeleteFunc(titles, func(_, t string) bool { return t == "" }) // not installed
+	keys := appKeys(slices.Collect(maps.Keys(titles)))
 	for _, r := range out.Rules {
 		for i, id := range r.With {
-			r.With[i] = cmp.Or(aliases[id], keys[id])
-			out.Apps[keys[id]] = app{Desktop: id, Alias: aliases[id]}
+			r.With[i] = keys[id]
+			out.Apps[keys[id]] = app{Title: titles[id], Desktop: id}
 		}
 	}
 	var buf bytes.Buffer
@@ -264,65 +263,25 @@ func generateConfig(byMime map[string][]string, title func(id string) string) (g
 	return generated{data: data, types: types, apps: len(out.Apps)}, nil
 }
 
-// appKeys returns the key of each desktop ID in the configuration: its title, followed by
-// the ID when several applications share that title, case aside.
-func appKeys(titles map[string]string) map[string]string {
-	count := map[string]int{}
-	for _, t := range titles {
-		count[strings.ToLower(t)]++
+// appKeys returns the key of each desktop ID in the configuration: its short ID, or the
+// whole ID when several applications share the short one, in lowercase.
+func appKeys(ids []string) map[string]string {
+	count := map[string]int{"xdg-open": 1} // the application parseConfig adds
+	for _, id := range ids {
+		count[shortKey(id)]++
 	}
 	keys, taken := map[string]string{}, map[string]bool{}
-	for _, id := range slices.Sorted(maps.Keys(titles)) {
-		key := titles[id]
-		if count[strings.ToLower(key)] > 1 {
-			key += " (" + id + ")"
+	for _, id := range slices.Sorted(slices.Values(ids)) {
+		key := shortKey(id)
+		if count[key] > 1 {
+			key = machineName(id)
 		}
-		for taken[strings.ToLower(key)] { // the IDs may differ by case only
+		for taken[key] { // the IDs may differ by case only
 			key += "-desktop"
 		}
-		keys[id], taken[strings.ToLower(key)] = key, true
+		keys[id], taken[key] = key, true
 	}
 	return keys
-}
-
-// appAliases returns a short lowercase alias of each desktop ID whose key is not its
-// one-word title, which names ignoring case make short already: its short ID, else the
-// whole ID. One that could also mean another application is skipped; without any left, the
-// application has no alias.
-func appAliases(titles, keys map[string]string) map[string]string {
-	choices := map[string][]string{}
-	count := map[string]int{"xdg-open": 1} // the application parseConfig adds
-	for id, t := range titles {
-		if t == "" {
-			continue // not installed
-		}
-		key := strings.ToLower(keys[id])
-		count[key]++
-		if t != id && oneWord(t) && key == strings.ToLower(t) {
-			continue
-		}
-		names := []string{strings.ToLower(shortID(id)), strings.ToLower(id)}
-		choices[id] = slices.DeleteFunc(names, func(n string) bool { return n == key })
-		for _, n := range slices.Compact(slices.Sorted(slices.Values(choices[id]))) {
-			count[n]++
-		}
-	}
-	aliases := map[string]string{}
-	for id, names := range choices {
-		if i := slices.IndexFunc(names, func(n string) bool { return count[n] == 1 }); i >= 0 {
-			aliases[id] = names[i]
-		}
-	}
-	return aliases
-}
-
-// oneWord reports whether title is one word. One in a script without spaces between words, as
-// Japanese, never counts: nothing tells how many words it has.
-func oneWord(title string) bool {
-	spaceless := func(r rune) bool {
-		return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
-	}
-	return len(strings.Fields(title)) == 1 && !strings.ContainsFunc(title, spaceless)
 }
 
 // defaultSettings is the settings block init writes first, with the default of each setting.

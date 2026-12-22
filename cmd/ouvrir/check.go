@@ -29,11 +29,13 @@ back to gio open, kde-open or kde-open5.
 The configuration is checked as it loads: an unknown key, an application without
 exactly one kind, or a rule without match or with, or naming an unknown
 application, fails with exit status 1. So does a missing MIME tool (gio,
-xdg-mime or file): without one, files match by name only.`,
+xdg-mime or file): without one, files match by name only. alias is deprecated: a
+message on stderr says what replaces it.`,
 		Example: `  ouvrir check                  see what each file type can open with
   ouvrir check | grep ✗         list the applications that are not installed
   ouvrir check -v | grep ✗      and the program each one misses`,
-		Args: usage(cobra.NoArgs),
+		Args:    usage(cobra.NoArgs),
+		PreRunE: func(cmd *cobra.Command, _ []string) error { return ouvrir.WarnDeprecated(options(cmd, false)) },
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return ouvrir.Check(options(cmd, false), verbose)
 		},

@@ -416,23 +416,38 @@ func shortID(id string) string {
 	return id
 }
 
-// keyed returns apps by their key in c: the short desktop ID, Maps for org.gnome.Maps, or their full name when c, or another of apps, has that key, case aside.
+// shortKey returns the key of the application id in the configuration: its short ID, in
+// lowercase and without spaces.
+func shortKey(id string) string { return machineName(shortID(id)) }
+
+func machineName(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), "-") }
+
+// keyed returns apps, with their title, by their key in c: the short desktop ID, maps for
+// org.gnome.Maps, or their full name when c, or another of apps, has that key.
 func (c *Config) keyed(apps []foundApp) map[string]App {
 	short := func(a foundApp) string {
 		if strings.Contains(a.id, "/") { // an AppImage without a desktop entry: no ID
-			return a.name
+			return machineName(a.name)
 		}
-		return shortID(a.id)
+		return shortKey(a.id)
 	}
 	out := map[string]App{}
 	for _, a := range apps {
-		key := short(a)
+		key, name := short(a), machineName(a.name)
 		_, taken := c.appNamed(key)
 		if taken || slices.ContainsFunc(apps, func(o foundApp) bool {
-			return o.name != a.name && (strings.EqualFold(o.name, key) || strings.EqualFold(short(o), key))
+			return o.name != a.name && (machineName(o.name) == key || short(o) == key)
 		}) {
-			key = a.name
+			key = name
 		}
+		for {
+			_, named := c.appNamed(key)
+			if _, dup := out[key]; !named && !dup {
+				break
+			}
+			key += "-" + a.kind
+		}
+		a.Title = a.title
 		out[key] = a.App
 	}
 	return out
@@ -486,7 +501,8 @@ func (c *Config) openers(entries []foundApp) []foundApp {
 			continue
 		}
 		if a.configured {
-			a.App, a.title, a.unruled = c.Apps[a.name], a.name, true
+			a.App, a.unruled = c.Apps[a.name], true
+			a.title = cmp.Or(a.Title, a.name)
 			if !a.installed(c.here) { // not c.installed: its cache is not for concurrent use
 				continue
 			}

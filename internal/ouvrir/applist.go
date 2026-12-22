@@ -308,7 +308,7 @@ func (l appList) sorted(apps []foundApp, by int) appList {
 	return l.filtered()
 }
 
-// filtered applies the filter to every column, hidden or not. The cursor stays on its
+// filtered applies the filter to every column, hidden or not, and to the names. The cursor stays on its
 // application while it is there.
 func (l appList) filtered() appList {
 	current := ""
@@ -316,7 +316,7 @@ func (l appList) filtered() appList {
 		current = l.rows[l.cursor].name
 	}
 	l.rows = slices.DeleteFunc(l.offered(), func(a foundApp) bool {
-		return !slices.ContainsFunc(l.all, func(c column) bool { return containsFold(c.of(a), l.filter.Value()) })
+		return !containsFold(a.name, l.filter.Value()) && !slices.ContainsFunc(l.all, func(c column) bool { return containsFold(c.of(a), l.filter.Value()) })
 	})
 	l.cursor = max(0, slices.IndexFunc(l.rows, func(a foundApp) bool { return a.name == current }))
 	return l

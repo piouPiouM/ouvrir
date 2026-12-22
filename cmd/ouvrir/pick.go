@@ -12,28 +12,11 @@ func newPickCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pick FILE...",
 		Short: "Pick the application in a list of the installed ones for the type",
-		Long: `Pick the application of the files in a list of the installed applications for
-their type: the default first, each with its kind and command. Files that offer
-the same list share one pick; others get one pick each.
+		Long: `Choose the application that opens the files. The default comes first, then the
+others of your configuration, then the installed ones it does not have yet.
 
-Then come the other installed applications that open the type: "not in config"
-tags those the configuration does not have, "not in rules" those that no rule
-gives for the files. a shows those of any type.
-enter opens the files with one, and leaves the configuration as it is. o also
-adds it to apps when missing, and to the rule of the default of the files, after
-it. d makes the application picked the default instead, first in the best rule for the files,
-one of the configuration too. A rule for a MIME glob or * would offer it for more
-types: a rule for the type gets it instead, and so does a rule that matches other
-types too, before it. The previous file is kept as config.yaml.<date>.bak. With -n, the configuration is left as it is.
-suggestions: false under settings.pick, in the configuration, turns the
-suggestions off.
-
-After the last pick, all the files open at once, as with ouvrir FILE...
-
-With --json, nothing opens: it prints each pick, with its files and applications,
-for a script that shows its own list and opens the files with ouvrir --app.
-
-The list draws on the terminal (/dev/tty), so stdin or stdout can be redirected.
+After the choice, the files open. o and d also save it in your configuration;
+the previous file is kept as config.yaml.<date>.bak.
 
 Keys:
   up, down     move
@@ -41,15 +24,16 @@ Keys:
   i            show or hide the app IDs
   a            show or hide the applications of any type
   enter        open with the selection
-  o            open, and add the application to the configuration or its rules
-  d            open, and make the selection the default
+  o            open, and offer the application for this type from now on
+  d            open, and make the application the default for this type
   esc          leave the filter, or cancel
-  ctrl+c       cancel: nothing opens, exit status 130`,
+  ctrl+c       cancel: nothing opens`,
 		Example: `  ouvrir pick notes.md               choose how to open a Markdown file
   ouvrir pick notes.md a.png b.png   a pick for notes.md, then one for both images
   ouvrir pick -n notes.md            print the chosen command, run nothing
   ouvrir pick --json notes.md        print the applications of the list, as JSON`,
-		Args: usage(cobra.MinimumNArgs(1)),
+		Args:    usage(cobra.MinimumNArgs(1)),
+		PreRunE: func(cmd *cobra.Command, _ []string) error { return ouvrir.WarnDeprecated(options(cmd, false)) },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if asJSON {
 				return ouvrir.PrintPicks(args, terminal.options(cmd, dryRun))

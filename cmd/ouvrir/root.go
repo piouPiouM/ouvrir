@@ -21,30 +21,15 @@ func newRootCmd() *cobra.Command {
 says:
   ` + configPathOrError() + `
 
-The type comes from the file name and content (gio, xdg-mime or file). The rules that match it
-rank by file name glob, then MIME type, then MIME glob, then "*"; the file opens
-with the first installed application. xdg-open always comes last: without a
-configuration, every file opens with it.
-
-All the files open at once, those with the same application together. GUI
-applications (gui, flatpak, appimage, desktop) are detached: the prompt comes
-back at once, and their output is dropped. This terminal holds one terminal
-application (cmd, shell), and ouvrir waits for it: the others open in a new
-terminal each. Outside a terminal, they all do. With --terminal here, with stdout
-redirected, or when no new terminal can open, they run here one after the other.
-A new terminal closes when its application exits.
-A missing file only gets a warning, so an editor can create it.
-
-A file named like a command opens with its path, or after --.
+Files with the same application open together. Without a configuration, every
+file opens with xdg-open.
 
 Exit status:
   0      every application started
   1      a configuration error, or an application that could not start
   2      a usage error
   130    the pick or the confirmation was cancelled
-  128+N  a terminal application was killed by signal N; after ctrl+c, those
-         still to run in this terminal do not open
-  N      the exit status of a terminal application that failed`,
+  other  the exit status of the terminal application that failed`,
 		Example: `  ouvrir notes.md              open with the default application
   ouvrir notes.md img.png      each with its own, together when it is the same
   ouvrir -n notes.md           print the command instead of running it
@@ -72,7 +57,7 @@ Exit status:
 		},
 	}
 	root.Flags().BoolVarP(&dryRun, "dry-run", "n", false, "print each command, as a shell line, instead of running it")
-	root.Flags().StringVar(&app, "app", "", "open with the application of this `name` or alias in the configuration, case ignored, whatever the type")
+	root.Flags().StringVar(&app, "app", "", "open with the application of this `name` in the configuration")
 	root.Flags().Var(&terminal, "terminal", terminalUsage)
 	root.Flags().SetInterspersed(false) // after the first file, a file named -n is a file
 	cobra.CheckErr(root.RegisterFlagCompletionFunc("app", completeApps))
@@ -113,8 +98,7 @@ func configPathOrError() string {
 	return path
 }
 
-const terminalUsage = "where terminal applications run: here, new (a new terminal), " +
-	"or auto: here when ouvrir runs in the foreground of a terminal"
+const terminalUsage = "where terminal applications run: here, new (a new terminal) or auto"
 
 // terminalFlag is --terminal: auto, here or new.
 type terminalFlag ouvrir.TerminalMode

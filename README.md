@@ -157,7 +157,7 @@ terminal for every terminal application. `--terminal here` or `--terminal new` f
 either.
 
 `ouvrir --app` opens the files with one application of the [configuration](#applications),
-by name or alias, case ignored, whatever their type:
+by name, case ignored, whatever their type:
 
 ```sh
 ouvrir --app gimp photo.jpg
@@ -273,7 +273,7 @@ settings:
 Editors that run `yaml-language-server` (Neovim with `yamlls`, VS Code with the YAML
 extension) complete and check the configuration from its JSON schema, named on its first
 line. `ouvrir schema` prints the schema completed for this machine: `match` offers the MIME
-types and file extensions of the shared MIME database, and `with` the names and aliases of
+types and file extensions of the shared MIME database, and `with` the names of
 the applications of the configuration, each with its kind. Any other value stays valid.
 
 A configuration that `ouvrir` writes (`init`, `info scan`) points to `config.schema.json`
@@ -304,16 +304,26 @@ Each application under `apps` has one kind:
 > AppImage). `gio mime TYPE` lists the desktop IDs for a type. Keep it for GUI
 > applications: a `Terminal=true` entry opens a new terminal.
 
+The key of an application is its name, short, for the rules and `--app`:
+
+```yaml
+apps:
+  loupe:
+    title: Image Viewer
+    desktop: org.gnome.Loupe
+```
+
 Each application also takes these options:
 
 | Option  | What it does                                                                                                            | Example                            |
 | ------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `title` | The full name, as the menus show it, for the list of `ouvrir pick`.                                                     | `title: Image Viewer`              |
 | `args`  | Arguments placed before the files. Not for `shell` and `desktop`: their command carries its own.                        | `args: [--no-sandbox]`             |
 | `env`   | Environment variables for the application.                                                                              | `env: { DESKTOPINTEGRATION: "1" }` |
 | `each`  | One run per file, for an application that opens a single file at a time. `desktop` ignores it: its `Exec` line decides. | `{ cmd: jless, each: true }`       |
-| `alias` | A shorter name to use in [rules](#rules). It must not name another application.                                         | `alias: loupe`                     |
+| `alias` | Deprecated, still read: make it the key, and the full name the `title`.                                                 | `alias: loupe`                     |
 
-Names and aliases ignore case, in `with` lists and with `--app`: `GIMP` and `gimp` are the
+Names ignore case, in `with` lists and with `--app`: `GIMP` and `gimp` are the
 same application, and two applications cannot differ by case only.
 
 ### Rules
@@ -382,8 +392,7 @@ scan does not list, such as terminal programs, stay.
 ### From the system defaults
 
 `ouvrir init` writes the configuration from the default applications of the system, the
-ones your file manager uses. Each application gets its name in the menus, and a short
-`alias` when that name is more than one word, such as `loupe` for Image Viewer.
+ones your file manager uses.
 
 ```sh
 ouvrir init -n | less        # preview the configuration
@@ -596,7 +605,7 @@ opens nothing.
 
 Each tool is optional. For each row, `ouvrir` uses the first tool it finds. When it finds
 none, the applications that need one are not offered: `ouvrir check` marks them ✗, and
-`ouvrir check -v` says why.
+`ouvrir check -v` says why. Set `NO_COLOR` to turn the colors off.
 
 | For                                        | Tools, first found wins                                                                                                             |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |

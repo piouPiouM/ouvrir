@@ -63,7 +63,7 @@
           "items": { "type": "string", "minLength": 1, "examples": [".md", "text/markdown", "image/*", "inode/directory", "\"*\""] }
         },
         "with": {
-          "description": "Names or aliases of applications under `apps`, case ignored, the default first. Only the installed ones are offered.",
+          "description": "Names of applications under `apps`, their keys, case ignored, the default first. Only the installed ones are offered.",
           "type": "array",
           "minItems": 1,
           "items": { "type": "string", "minLength": 1 }
@@ -93,6 +93,12 @@
         { "required": ["desktop"] }
       ],
       "properties": {
+        "title": {
+          "description": "Full name of the application, as the menus show it. `ouvrir pick` lists the application under it; rules use the key.",
+          "type": "string",
+          "minLength": 1,
+          "examples": ["Image Viewer"]
+        },
         "cmd": {
           "description": "Terminal command, run in this terminal, or a new one outside a terminal, the files appended. Split on spaces: use `shell` for quotes or pipes.",
           "type": "string",
@@ -147,7 +153,8 @@
           "default": false
         },
         "alias": {
-          "description": "Another name for the application, shorter, to use in rules. No other application may have it as its name or alias, case aside.",
+          "description": "Deprecated: make it the key of the application, and the full name its `title`. Another name for the application, to use in rules.",
+          "deprecationMessage": "alias is deprecated: make it the key of the application, and the full name its title.",
           "type": "string",
           "minLength": 1,
           "examples": ["loupe"]
