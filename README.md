@@ -166,8 +166,8 @@ ouvrir --app gimp photo.jpg
 `ouvrir` opens files, not URLs.
 
 > [!TIP]
-> To open a file named like a command (`check`, `completion`, `help`, `info`, `init`, `pick`,
-> `schema`), give its path, `ouvrir ./check`, or put it after `--`: `ouvrir -- check`.
+> To open a file named like a command (`check`, `completion`, `help`, `info`, `init`, `migrate`,
+> `pick`, `schema`), give its path, `ouvrir ./check`, or put it after `--`: `ouvrir -- check`.
 
 ### Picker
 
@@ -218,14 +218,18 @@ terminal can open. Add `--terminal here` when the tool runs `ouvrir --app` in a 
 ## Configuration
 
 The configuration is `~/.config/ouvrir/config.yaml` (or
-`$XDG_CONFIG_HOME/ouvrir/config.yaml`). It has three parts:
+`$XDG_CONFIG_HOME/ouvrir/config.yaml`). It has a version and three parts:
 
+- `version`: the version of the format, `2`. Required: see
+  [From an older version](#from-an-older-version).
 - `apps`: the applications, and how each one runs. See [Applications](#applications).
 - `rules`: which applications open which files, the default first. See [Rules](#rules).
 - `settings`: how the commands work, by command, all optional. See [Settings](#settings).
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/pioupioum/ouvrir/main/config.schema.json
+
+version: 2
 
 apps:
   nvim: nvim                                   # a string is a terminal command
@@ -324,7 +328,7 @@ Each application also takes these options:
 | `alias` | Deprecated, still read: make it the key, and the full name the `title`.                                                 | `alias: loupe`                     |
 
 Names ignore case, in `with` lists and with `--app`: `GIMP` and `gimp` are the
-same application, and two applications cannot differ by case only.
+same application.
 
 ### Rules
 
@@ -404,6 +408,26 @@ ouvrir init -o ouvrir.yaml   # save the preview to ouvrir.yaml; the configuratio
 `init` replaces the configuration, hand-written applications included, and does not
 merge: the current file is kept as `config.yaml.<date>.bak`. `-o` asks only to replace a
 file, kept as a dated `.bak` too. Without a terminal, `init` needs `--yes`.
+
+### From an older version
+
+`ouvrir migrate` updates the configuration to the current format, from any older version at
+once: the `version` key tells which one, and a file without it is from `ouvrir` 1.1. It
+changes only what is outdated: your comments stay.
+`check`, `info` and `pick` say when there is something to update.
+
+```sh
+ouvrir migrate -n | less   # preview the configuration
+ouvrir migrate             # update it, after a confirmation
+ouvrir migrate --yes       # update it without asking, as in a script
+```
+
+The previous file is kept as `config.yaml.<date>.bak`: an older `ouvrir` may not read the
+new one.
+
+| Version | What changes                                                                                                                                                                                                                                                                                     |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1 to 2  | The `alias` of each application becomes its key, and its old name its `title`. Without an alias, the key is the name in lowercase, or the last part of the app ID when the name is several words. A first line that names the schema of release 1.0 or 1.1 names `./config.schema.json` instead. |
 
 ### Shell tokens
 

@@ -32,8 +32,8 @@ rules:
 	if got := string(g.data); !strings.HasSuffix(got, want) {
 		t.Errorf("got\n%s\nwant it to end with%s", got, want)
 	}
-	if _, after, _ := strings.Cut(string(g.data), "\n\n"); !strings.HasPrefix(after, defaultSettings) {
-		t.Errorf("got\n%s\nwant the settings first", g.data)
+	if _, after, _ := strings.Cut(string(g.data), "\n\n"); !strings.HasPrefix(after, "version: 2\n\n"+defaultSettings) {
+		t.Errorf("got\n%s\nwant the version, then the settings first", g.data)
 	}
 	if got := mustParse(t, string(g.data)).Rules[0].Match; !slices.Equal(got, long) {
 		t.Errorf("match = %q, want %q", got, long)

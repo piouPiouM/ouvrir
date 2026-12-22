@@ -1,7 +1,7 @@
 package ouvrir
 
 import (
-	"cmp"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -19,12 +19,13 @@ import (
 
 // Config is the content of config.yaml.
 type Config struct {
+	Version  int            `yaml:"version"` // of the format: see migrations
 	Apps     map[string]App `yaml:"apps"`
 	Rules    []Rule         `yaml:"rules"`
 	Settings Settings       `yaml:"settings"`
 
 	cache    map[string]bool   // installed, by app name
-	names    map[string]string // app name, by name or alias in lowercase: names ignore case
+	names    map[string]string // app name, by name or alias, as written and in lowercase
 	here     bool              // terminal applications run in this terminal
 	implicit bool              // xdg-open comes from parseConfig, not from the file
 }
@@ -120,15 +121,14 @@ func ConfigPath() (string, error) {
 // loadConfig reads the configuration file at path. A missing file is an empty configuration:
 // every file opens with xdg-open.
 func loadConfig(path string) (*Config, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return parseConfig(strings.NewReader(""))
-	}
-	if err != nil {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }() // read-only: a close error loses nothing
-	c, err := parseConfig(f)
+	c, err := parseConfig(bytes.NewReader(data))
+	if err != nil && migrates(data) {
+		return nil, fmt.Errorf("%s: %w: it is in the format of an older version, run ouvrir migrate to update it", path, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -138,8 +138,16 @@ func loadConfig(path string) (*Config, error) {
 // parseConfig decodes and checks a configuration, then adds xdg-open as the last
 // application of every file.
 func parseConfig(r io.Reader) (*Config, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	// First: a later format may have keys that this ouvrir does not know.
+	if err := checkVersion(data); err != nil {
+		return nil, err
+	}
 	c := &Config{cache: map[string]bool{}}
-	d := yaml.NewDecoder(r)
+	d := yaml.NewDecoder(bytes.NewReader(data))
 	d.KnownFields(true)
 	if err := d.Decode(c); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
@@ -160,7 +168,6 @@ func parseConfig(r io.Reader) (*Config, error) {
 		cmd := strings.Join(run, " ")
 		c.Apps["xdg-open"], c.implicit = App{GUI: cmd, Each: true, kind: "gui", value: cmd}, true
 	}
-	var err error
 	if c.names, err = c.index(); err != nil {
 		return nil, err
 	}
@@ -181,58 +188,54 @@ func parseConfig(r io.Reader) (*Config, error) {
 	return c, nil
 }
 
-// index returns the application name of each name and alias, in lowercase: names ignore
-// case. It fails when a name or an alias could also mean another application.
+// index returns the names of the applications of c and their aliases: see nameIndex.
 func (c *Config) index() (map[string]string, error) {
+	aliases := map[string]string{}
+	for n, a := range c.Apps {
+		aliases[n] = a.Alias
+	}
+	return nameIndex(aliases)
+}
+
+// nameIndex returns the application name of each name and alias, as written and in
+// lowercase, from the alias of each name: names ignore case. When two differ by case only,
+// as ouvrir 1.1 allowed, each keeps its own spelling. It fails when an alias is also the
+// name or the alias of another application.
+func nameIndex(aliases map[string]string) (map[string]string, error) {
 	names := map[string]string{}
-	keys := slices.Sorted(maps.Keys(c.Apps))
+	keys := slices.Sorted(maps.Keys(aliases))
 	for _, n := range keys {
-		if other, taken := names[strings.ToLower(n)]; taken {
-			return nil, fmt.Errorf("apps.%s: the app %q has this name already, case aside", n, other)
-		}
-		names[strings.ToLower(n)] = n
+		names[n] = n
 	}
 	for _, n := range keys {
-		alias := c.Apps[n].Alias
-		if alias == "" || strings.EqualFold(alias, n) {
+		alias := aliases[n]
+		if alias == "" {
 			continue
 		}
-		if other, taken := names[strings.ToLower(alias)]; taken {
+		if other, taken := names[alias]; taken && other != n {
 			return nil, fmt.Errorf("apps.%s: alias %q already names the app %q", n, alias, other)
 		}
-		names[strings.ToLower(alias)] = n
+		names[alias] = n
+	}
+	for _, spelling := range slices.Sorted(maps.Keys(names)) {
+		if lower := strings.ToLower(spelling); names[lower] == "" {
+			names[lower] = names[spelling]
+		}
 	}
 	return names, nil
 }
 
-// WarnDeprecated tells how to replace the aliases of the configuration, if any. A
-// configuration that does not load is left to the commands that need it.
-func WarnDeprecated(o Options) error {
-	c, err := load()
-	if err != nil {
-		return nil
+// named returns the application called name in names, of nameIndex, case aside.
+func named(names map[string]string, name string) (string, bool) {
+	if n, ok := names[name]; ok {
+		return n, true
 	}
-	old := slices.DeleteFunc(slices.Sorted(maps.Keys(c.Apps)), func(n string) bool { return c.Apps[n].Alias == "" })
-	if len(old) == 0 {
-		return nil
-	}
-	a := c.Apps[old[0]]
-	key := a.Alias
-	a.Title, a.Alias = cmp.Or(a.Title, old[0]), ""
-	example, err := marshalApps(map[string]App{key: a}, 2)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(o.Err, "ouvrir: alias is deprecated, and used by %d of the apps of the configuration. Make each alias the key,\n"+
-		"there and in the with lists of the rules, and the full name the title. For %s:\n%s", len(old), shown(old[0]), example)
-	return err
+	n, ok := names[strings.ToLower(name)]
+	return n, ok
 }
 
 // appNamed returns the name of the application called name, or with that alias, case aside.
-func (c *Config) appNamed(name string) (string, bool) {
-	n, ok := c.names[strings.ToLower(name)]
-	return n, ok
-}
+func (c *Config) appNamed(name string) (string, bool) { return named(c.names, name) }
 
 // clone returns a copy of c, for the picks, that adding applications to c leaves as it is.
 func (c *Config) clone() *Config {

@@ -123,7 +123,7 @@ func TestRunDeprecatedAlias(t *testing.T) {
 	} {
 		var stdout, stderr bytes.Buffer
 		run(strings.Fields(args), &stdout, &stderr)
-		if n := strings.Count(stderr.String(), "alias is deprecated"); n != want {
+		if n := strings.Count(stderr.String(), "deprecated in the configuration: version 1 of the format, alias"); n != want {
 			t.Errorf("ouvrir %s: %d messages, want %d: %s", args, n, want, stderr.String())
 		}
 	}

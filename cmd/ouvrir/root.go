@@ -63,7 +63,7 @@ Exit status:
 	cobra.CheckErr(root.RegisterFlagCompletionFunc("app", completeApps))
 	cobra.CheckErr(root.RegisterFlagCompletionFunc("terminal", completeTerminal))
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
-	root.AddCommand(newPickCmd(), newCheckCmd(), newInitCmd(), newInfoCmd(), newSchemaCmd())
+	root.AddCommand(newPickCmd(), newCheckCmd(), newInitCmd(), newMigrateCmd(), newInfoCmd(), newSchemaCmd())
 	return root
 }
 

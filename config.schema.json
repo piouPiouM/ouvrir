@@ -4,9 +4,15 @@
   "description": "The applications ouvrir offers by file type: `~/.config/ouvrir/config.yaml`.",
   "type": "object",
   "additionalProperties": false,
+  "required": ["version"],
   "properties": {
+    "version": {
+      "description": "Version of the format of this file. A file without it is from ouvrir 1.1: `ouvrir migrate` updates it.",
+      "type": "integer",
+      "const": 2
+    },
     "apps": {
-      "description": "The applications, by the name rules use, case ignored: no two may differ by case only. A string is a terminal command.",
+      "description": "The applications, by the short name rules use, case ignored. A string is a terminal command.",
       "type": "object",
       "additionalProperties": { "$ref": "#/definitions/app" }
     },
@@ -154,7 +160,7 @@
         },
         "alias": {
           "description": "Deprecated: make it the key of the application, and the full name its `title`. Another name for the application, to use in rules.",
-          "deprecationMessage": "alias is deprecated: make it the key of the application, and the full name its title.",
+          "deprecationMessage": "alias is deprecated: make it the key of the application, and the full name its title. `ouvrir migrate` does it.",
           "type": "string",
           "minLength": 1,
           "examples": ["loupe"]

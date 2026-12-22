@@ -136,19 +136,16 @@ rules:
 
 func TestConfigErrors(t *testing.T) {
 	tests := map[string]string{
-		"unknown top-level key":            "app: {}",
-		"unknown app key":                  "apps: { x: { cmd: a, each: true, eatch: true } }",
-		"two kinds":                        "apps: { x: { cmd: a, gui: b } }",
-		"no kind":                          "apps: { x: { each: true } }",
-		"args of desktop":                  "apps: { x: { desktop: a, args: [b] } }",
-		"unknown app in a rule":            "rules: [{ match: [.md], with: [nvim] }]",
-		"same alias twice":                 "apps: { x: { cmd: a, alias: z }, y: { cmd: b, alias: z } }",
-		"alias of another app":             "apps: { x: { cmd: a, alias: y }, y: b }",
-		"names that differ by case only":   "apps: { nvim: nvim, NVim: nvim }",
-		"alias of another app, case aside": "apps: { x: { cmd: a, alias: Y }, y: b }",
-		"same alias twice, case aside":     "apps: { x: { cmd: a, alias: z }, y: { cmd: b, alias: Z } }",
-		"rule without with":                "apps: { nvim: nvim }\nrules: [{ match: [.md] }]",
-		"unknown rule key":                 "apps: { nvim: nvim }\nrules: [{ match: [.md], with: [nvim], wiht: [nvim] }]",
+		"unknown top-level key": "app: {}",
+		"unknown app key":       "apps: { x: { cmd: a, each: true, eatch: true } }",
+		"two kinds":             "apps: { x: { cmd: a, gui: b } }",
+		"no kind":               "apps: { x: { each: true } }",
+		"args of desktop":       "apps: { x: { desktop: a, args: [b] } }",
+		"unknown app in a rule": "rules: [{ match: [.md], with: [nvim] }]",
+		"same alias twice":      "apps: { x: { cmd: a, alias: z }, y: { cmd: b, alias: z } }",
+		"alias of another app":  "apps: { x: { cmd: a, alias: y }, y: b }",
+		"rule without with":     "apps: { nvim: nvim }\nrules: [{ match: [.md] }]",
+		"unknown rule key":      "apps: { nvim: nvim }\nrules: [{ match: [.md], with: [nvim], wiht: [nvim] }]",
 	}
 	for name, yaml := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -156,6 +153,26 @@ func TestConfigErrors(t *testing.T) {
 				t.Error("parseConfig() succeeded, want an error")
 			}
 		})
+	}
+}
+
+// TestConfigCase checks that names that differ by case only, which ouvrir 1.1 told apart,
+// still load, each with its own spelling.
+func TestConfigCase(t *testing.T) {
+	c := mustParse(t, `
+apps:
+  Vim: vim
+  vim: nvim
+  x: { cmd: a, alias: Y }
+  y: b
+  z: { cmd: c, alias: W }
+rules: [{ match: [.md], with: [vim, Vim, Y, y, w] }]
+`)
+	if got, want := c.Rules[0].With, []string{"vim", "Vim", "x", "y", "z"}; !slices.Equal(got, want) {
+		t.Errorf("with = %q, want %q", got, want)
+	}
+	if n, _ := c.appNamed("VIM"); n != "vim" {
+		t.Errorf("appNamed(VIM) = %q, want vim", n)
 	}
 }
 
@@ -721,29 +738,6 @@ func TestPickAllUnruled(t *testing.T) {
 	}
 	if out, err := editConfig([]byte(yaml), e); err != nil || len(mustParse(t, string(out)).Apps) != len(c.Apps) {
 		t.Errorf("editConfig() = %v\n%s", err, out)
-	}
-}
-
-func TestWarnDeprecated(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	path := filepath.Join(dir, "ouvrir", "config.yaml")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for config, want := range map[string]string{
-		"apps: { nvim: nvim }": "",
-		"apps: [":              "", // the command itself reports it
-		"apps: { nvim: nvim, Image Viewer: { gui: loupe, args: [--new], alias: loupe } }": "used by 1 of the apps of the configuration. Make each alias the key,\n" +
-			"there and in the with lists of the rules, and the full name the title. For Image Viewer:\nloupe:\n  title: Image Viewer\n  gui: loupe\n  args:\n    - --new\n",
-	} {
-		if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		var stderr bytes.Buffer
-		if err := WarnDeprecated(Options{Err: &stderr}); err != nil || !strings.HasSuffix(stderr.String(), want) || (want == "") != (stderr.Len() == 0) {
-			t.Errorf("WarnDeprecated() of %s = %v\n%s", config, err, stderr.String())
-		}
 	}
 }
 

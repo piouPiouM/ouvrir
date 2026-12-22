@@ -64,7 +64,7 @@ type configEdit struct {
 func editFile(path string, e configEdit) (string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		data = []byte(modeline() + "\n")
+		data = fmt.Appendf(nil, "%s\nversion: %d\n\n", modeline(), currentVersion())
 	} else if err != nil {
 		return "", err
 	}

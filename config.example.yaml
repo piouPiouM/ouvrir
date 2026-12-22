@@ -3,6 +3,8 @@
 # Copy to ~/.config/ouvrir/config.yaml, or write one from the system defaults with
 # ouvrir init.
 
+version: 2 # of the format of this file
+
 # How the commands work, by command: every setting is optional.
 settings:
   pick:
