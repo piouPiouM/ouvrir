@@ -17,13 +17,13 @@ import (
 	"github.com/samber/lo"
 )
 
-// pick asks on the terminal which application opens the files of g: one of its names, the
+// pick asks on the terminal which application opens the files of asked: one of its names, the
 // default first, or one it suggests. With the suggestions, a shows the other applications.
-func (c *Config) pick(g *group) (choice, error) {
-	rows := lo.Map(g.names, func(name string, _ int) foundApp { return c.pickRow(name) })
-	list := newPickList(append(rows, g.suggested...), g.files)
+func (c *Config) pick(asked *group) (choice, error) {
+	rows := lo.Map(asked.names, func(name string, _ int) foundApp { return c.pickRow(name) })
+	list := newPickList(append(rows, asked.suggested...), asked.files)
 	if c.Settings.suggests() {
-		list.more = func() []foundApp { return c.others(g.names, g.suggested) } // may outlive the list: nothing writes to c
+		list.more = func() []foundApp { return c.others(asked.names, asked.suggested) } // may outlive the list: nothing writes to c
 	}
 	list, err := runList(list, "pick")
 	if err != nil {

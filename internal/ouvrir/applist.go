@@ -100,26 +100,26 @@ func (l appList) changes() (added []foundApp, removed []string) {
 	return added, lo.Uniq(removed)
 }
 
-// runList shows l on the terminal until it closes. flag names the command, for the error.
-func runList(l appList, flag string) (appList, error) {
+// runList shows list on the terminal until it closes. flag names the command, for the error.
+func runList(list appList, flag string) (appList, error) {
 	tty, err := openTerminal(flag)
 	if err != nil {
-		return l, err
+		return list, err
 	}
 	defer func() { _ = tty.Close() }() // the answer is already read: nothing to lose
-	l.line, _ = currentLine(tty)
-	end, err := tea.NewProgram(l, tea.WithInput(tty), tea.WithOutput(tty)).Run()
+	list.line, _ = currentLine(tty)
+	end, err := tea.NewProgram(list, tea.WithInput(tty), tea.WithOutput(tty)).Run()
 	if errors.Is(err, tea.ErrInterrupted) {
-		return l, errCancelled
+		return list, errCancelled
 	}
 	if err != nil {
-		return l, err
+		return list, err
 	}
-	l, ok := end.(appList)
-	if !ok || !l.closed || l.cancelled { // not closed: SIGTERM ended it, without an answer
-		return l, errCancelled
+	closed, ok := end.(appList)
+	if !ok || !closed.closed || closed.cancelled { // not closed: SIGTERM ended it, without an answer
+		return closed, errCancelled
 	}
-	return l, nil
+	return closed, nil
 }
 
 // picking reports whether l is the list of the pick.
