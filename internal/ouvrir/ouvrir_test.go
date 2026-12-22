@@ -454,7 +454,7 @@ func TestNoWorkingDirectoryLookup(t *testing.T) {
 			if p, err := ConfigPath(); err == nil && !filepath.IsAbs(p) {
 				t.Errorf("ConfigPath() = %q, want an absolute path or an error", p)
 			}
-			if p := desktopFile("evil"); p != "" {
+			if p, ok := desktopFile("evil").Get(); ok {
 				t.Errorf("desktopFile() = %q, want none", p)
 			}
 			if (App{AppImage: "~/bin/tool", kind: "appimage", value: "~/bin/tool"}).installed(true) {

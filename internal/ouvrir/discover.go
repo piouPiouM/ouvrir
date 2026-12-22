@@ -624,7 +624,7 @@ func (c *Config) namesByKey(entries []foundApp) map[[2]string]string {
 func (a App) runBy() func(entry foundApp, _ int) bool {
 	switch a.kind {
 	case "desktop": // its entry may run a flatpak or an AppImage
-		id := desktopID(desktopFile(a.value))
+		id := desktopID(desktopFile(a.value).OrEmpty())
 		return func(entry foundApp, _ int) bool { return entry.id == id }
 	case "gui", "cmd": // its entry may run the same program
 		program, err := exec.LookPath(words(a.value)[0])

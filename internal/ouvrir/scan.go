@@ -133,7 +133,7 @@ func Init(yes bool, output string, o Options) error {
 	}
 	locale := menuLocale()
 	g, err := generateConfig(byMime, func(id string) string {
-		p := desktopFile(id)
+		p := desktopFile(id).OrEmpty()
 		if p == "" {
 			return ""
 		}
