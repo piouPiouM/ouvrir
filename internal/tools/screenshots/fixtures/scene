@@ -1,0 +1,71 @@
+#!/bin/bash
+# Runs ouvrir on a fresh fake machine, after a prompt, then holds the screen for the shot.
+# Usage: [VARIABLE=value...] scene [ARGUMENT...]
+#   CONFIG=none        without a configuration; CONFIG=v1, with configs/v1.yaml
+#   SETTINGS=YAML      with these settings in the configuration
+#   PIPE=COMMAND       ouvrir ... | COMMAND
+#   MASK_DATE=1        one date in the names of the backups, for the same image on each run.
+#                      Not with text printed before a question: it would come out in steps
+#   INTERACTIVE=1      a zsh with the completion of ouvrir, instead of running it
+set -euo pipefail
+
+fixtures=/work/fixtures
+home=/home/marie
+bin=/opt/fake/bin
+entries=/usr/share/applications
+
+# On a real machine, the next line would delete a home directory and the desktop entries.
+[[ -d $fixtures ]] || { echo "scene: runs in the container only, use make screenshots" >&2 && exit 1; }
+rm -rf "$home" "$bin" "$entries"
+mkdir -p "$bin" "$entries"
+cp -R "$fixtures/home" "$home"
+config="$home/.config/ouvrir/config.yaml"
+case "${CONFIG:-}" in
+"") ;;
+none) rm "$config" ;;
+*) cp "$fixtures/configs/$CONFIG.yaml" "$config" ;;
+esac
+[[ -z ${SETTINGS:-} ]] || printf '\nsettings: %s\n' "$SETTINGS" >>"$config"
+touch "$home"/{backup.zip,beach.jpg,demo.mp4,forest.jpg,image.png,lake.jpg,notes.md,report.pdf,river.jpg,sunset.jpg,valley.jpg}
+install -D "$fixtures/stub" "$home/Applications/Obsidian-1.8.10.AppImage"
+
+for tool in flatpak gapplication gio unzip xdg-open xdg-terminal-exec; do
+	cp "$fixtures/stub" "$bin/$tool"
+done
+while IFS=$'\t' read -r id name exec mimes keys; do
+	[[ $id != \#* ]] || continue
+	cp "$fixtures/stub" "$bin/${exec%% *}"
+	printf '%s\n' '[Desktop Entry]' Type=Application "Name=$name" "Exec=$exec" "MimeType=${mimes// /;};" "${keys//;/$'\n'}" >"$entries/$id.desktop"
+	[[ $keys != *X-Flatpak=* ]] || echo "$id" >>/opt/fake/flatpaks.new
+done <"$fixtures/apps.tsv"
+mv /opt/fake/flatpaks.new /opt/fake/flatpaks
+
+# PATH holds the fake programs only: ouvrir looks for AppImages in all of it.
+fake=(env -i HOME="$home" PATH="$bin" LANG=en_US.UTF-8 TERM="$TERM" COLORTERM=truecolor FLATPAKS=/opt/fake/flatpaks
+	XDG_DATA_DIRS=/usr/share XDG_CONFIG_DIRS=/etc/xdg)
+
+cd "$home"
+if [[ -n ${INTERACTIVE:-} ]]; then
+	cp /work/ouvrir "$bin/ouvrir"
+	cp "$fixtures/zshrc" "$home/.zshrc"
+	clear
+	exec "${fake[@]}" /bin/zsh -d -i
+fi
+
+filter() {
+	if [[ -n ${PIPE:-} ]]; then
+		bash -c "$PIPE"
+	else
+		sed -E 's/[0-9]{8}-[0-9]{6}\.bak/20260115-093000.bak/'
+	fi
+}
+
+clear
+printf '\e[34m~\e[m\n\e[35m❯\e[m \e[34mouvrir\e[m%s%s\n' "${*:+ $*}" "${PIPE:+ | $PIPE}"
+if [[ -n ${PIPE:-}${MASK_DATE:-} ]]; then
+	"${fake[@]}" /work/ouvrir "$@" 2>&1 | filter || true
+else
+	"${fake[@]}" /work/ouvrir "$@" || true
+fi
+printf '\e[?25l'
+sleep infinity

@@ -1,0 +1,27 @@
+version: 2
+
+apps:
+  firefox: { title: Firefox, desktop: org.mozilla.firefox }
+  gimp: { title: GIMP, desktop: gimp }
+  krita: { title: Krita, flatpak: org.kde.krita }
+  loupe: { title: Image Viewer, desktop: org.gnome.Loupe }
+  mpv: { title: mpv Media Player, desktop: mpv }
+  nvim: { title: Neovim, cmd: nvim }
+  obsidian: { title: Obsidian, appimage: ~/Applications/Obsidian-1.8.10.AppImage }
+  papers: { title: Document Viewer, desktop: org.gnome.Papers }
+  sublime: { title: Sublime Text, gui: subl }
+  text-editor: { title: Text Editor, desktop: org.gnome.TextEditor }
+  vlc: { title: VLC, flatpak: org.videolan.VLC }
+  zip-list: { title: Archive listing, shell: unzip -l %f | less }
+
+rules:
+  - match: [image/*]
+    with: [loupe, gimp, krita, firefox]
+  - match: [.md, text/markdown]
+    with: [nvim, obsidian, text-editor]
+  - match: [application/pdf]
+    with: [papers, firefox]
+  - match: [video/*]
+    with: [vlc]
+  - match: [application/zip]
+    with: [zip-list]

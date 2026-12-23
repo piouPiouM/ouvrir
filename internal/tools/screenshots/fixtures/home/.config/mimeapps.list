@@ -1,0 +1,25 @@
+[Default Applications]
+application/pdf=org.gnome.Papers.desktop
+application/vnd.oasis.opendocument.presentation=libreoffice-impress.desktop
+application/vnd.oasis.opendocument.spreadsheet=libreoffice-calc.desktop
+application/vnd.oasis.opendocument.text=libreoffice-writer.desktop
+application/zip=org.gnome.FileRoller.desktop
+audio/flac=org.gnome.Rhythmbox3.desktop
+audio/mpeg=org.gnome.Rhythmbox3.desktop
+audio/ogg=org.gnome.Rhythmbox3.desktop
+image/jpeg=org.gnome.Loupe.desktop
+image/png=org.gnome.Loupe.desktop
+image/svg+xml=org.inkscape.Inkscape.desktop
+image/webp=org.gnome.Loupe.desktop
+text/html=org.mozilla.firefox.desktop
+text/markdown=org.gnome.TextEditor.desktop
+text/plain=org.gnome.TextEditor.desktop
+video/mp4=org.videolan.VLC.desktop
+video/webm=org.videolan.VLC.desktop
+
+[Added Associations]
+application/pdf=org.mozilla.firefox.desktop;
+image/jpeg=gimp.desktop;org.mozilla.firefox.desktop;
+image/png=gimp.desktop;org.mozilla.firefox.desktop;
+text/markdown=org.kde.ghostwriter.desktop;nvim.desktop;
+video/mp4=mpv.desktop;

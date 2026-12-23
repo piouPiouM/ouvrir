@@ -1,7 +1,7 @@
 BINARY_NAME := ouvrir
 GO := go
 
-.PHONY: all build build-upx install test lint fmt hooks fonts logo clean help
+.PHONY: all build build-upx install test lint fmt hooks fonts logo screenshots clean help
 
 all: lint test build
 
@@ -44,6 +44,10 @@ fonts:
 logo: fonts
 	$(GO) run ./internal/tools/genlogo -svg assets/ouvrir-logo.svg -fonts internal/tools/genlogo/fonts -size 400 -out assets/ouvrir-logo-light.webp
 	$(GO) run ./internal/tools/genlogo -svg assets/ouvrir-logo.svg -fonts internal/tools/genlogo/fonts -size 400 -dark-mode -out assets/ouvrir-logo-dark.webp
+
+## screenshots: Take the screenshots of every scene into assets/screenshots/
+screenshots:
+	internal/tools/screenshots/run.sh
 
 ## clean: Remove build artifacts
 clean:
