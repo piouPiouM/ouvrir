@@ -661,10 +661,11 @@ or Xfce: other terminals, such as terminator, can run a file name as code.
 ## Development
 
 ```sh
-make test    # also checks that config.schema.json matches the structs
+make test        # also checks that config.schema.json matches the structs
 make lint
-make build   # bin/ouvrir
-make hooks   # format and lint checks before each commit that changes Go code
+make build       # bin/ouvrir
+make build-upx   # bin/ouvrir as in the releases, compressed: needs upx
+make hooks       # format and lint checks before each commit that changes Go code
 ```
 
 ## License

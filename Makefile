@@ -1,13 +1,19 @@
 BINARY_NAME := ouvrir
 GO := go
 
-.PHONY: all build install test lint fmt hooks fonts logo clean help
+.PHONY: all build build-upx install test lint fmt hooks fonts logo clean help
 
 all: lint test build
 
 ## build: Build bin/ouvrir
 build:
 	$(GO) build -o bin/$(BINARY_NAME) ./cmd/$(BINARY_NAME)
+
+## build-upx: Build bin/ouvrir as the releases do, compressed with UPX
+build-upx:
+	rm -f bin/$(BINARY_NAME) # Go keeps a file it built before, and UPX refuses to pack it twice
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags='-s -w' -o bin/$(BINARY_NAME) ./cmd/$(BINARY_NAME)
+	upx --best bin/$(BINARY_NAME)
 
 ## install: Install into $(go env GOBIN)
 install:

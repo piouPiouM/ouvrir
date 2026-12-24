@@ -45,3 +45,5 @@ jobs:
         with:
           version: "~> v2"
           args: build --snapshot --clean
+      - run: dist/ouvrir_linux_amd64_v1/ouvrir --version # compressed, it still starts
+        if: ${{ !cancelled() }}
