@@ -87,8 +87,8 @@ func Open(files []string, pick bool, o Options) error {
 	return c.open(groups, o)
 }
 
-// OpenWith opens the files with the application called name, or with that alias, whatever
-// their type.
+// OpenWith opens the files with the application called name, or with that alias, case
+// aside, whatever their type.
 func OpenWith(name string, files []string, o Options) error {
 	c, err := load()
 	if err != nil {
@@ -104,20 +104,14 @@ func OpenWith(name string, files []string, o Options) error {
 	return c.open([]*group{{names: []string{name}, files: files}}, o)
 }
 
-// installedApp returns the name of the application that has this name or alias. It fails
-// when the configuration has none, or when it is not installed.
+// installedApp returns the name of the application that has this name or alias, case aside.
+// It fails when the configuration has none, or when it is not installed.
 func (c *Config) installedApp(name string) (string, error) {
-	if _, ok := c.Apps[name]; !ok {
-		aliases, err := c.aliases()
-		if err != nil {
-			return "", err
-		}
-		key, ok := aliases[name]
-		if !ok {
-			return "", fmt.Errorf("unknown app %q: ouvrir check lists them", name)
-		}
-		name = key
+	key, ok := c.appNamed(name)
+	if !ok {
+		return "", fmt.Errorf("unknown app %q: ouvrir check lists them", name)
 	}
+	name = key
 	if why := c.Apps[name].missing(c.here); why != "" {
 		return "", fmt.Errorf("%s: %s", shown(name), why)
 	}

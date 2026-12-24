@@ -39,20 +39,26 @@ rules:
 func TestGenerateConfigNames(t *testing.T) {
 	titles := map[string]string{
 		"org.gnome.Loupe": "Image Viewer", "org.a.Edit": "Text Editor", "org.b.Edit": "Text Editor",
-		"vivaldi-stable": "Vivaldi", "foot": "foot",
+		"vivaldi-stable": "Vivaldi", "foot": "foot", "org.c.Notes": "Notes", "org.d.notes": "notes",
 	}
 	g, err := generateConfig(map[string][]string{
 		"image/png":  {"org.gnome.Loupe", "gone"},
 		"text/plain": {"org.a.Edit", "org.b.Edit", "org.gnome.Loupe"},
 		"text/html":  {"vivaldi-stable", "foot"},
+		// Names ignore case: two titles that differ by case only get their ID too.
+		"text/markdown": {"org.c.Notes", "org.d.notes"},
 	}, func(id string) string { return titles[id] })
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A one-word title needs no alias: names ignore case.
 	const want = `apps:
   Image Viewer:
     desktop: org.gnome.Loupe
     alias: loupe
+  Notes (org.c.Notes):
+    desktop: org.c.Notes
+    alias: org.c.notes
   Text Editor (org.a.Edit):
     desktop: org.a.Edit
     alias: org.a.edit
@@ -61,15 +67,18 @@ func TestGenerateConfigNames(t *testing.T) {
     alias: org.b.edit
   Vivaldi:
     desktop: vivaldi-stable
-    alias: vivaldi
   foot:
     desktop: foot
-    alias: foot
+  notes (org.d.notes):
+    desktop: org.d.notes
+    alias: org.d.notes
 rules:
   - match: [image/png]
     with: [loupe]
   - match: [text/html]
-    with: [vivaldi, foot]
+    with: [Vivaldi, foot]
+  - match: [text/markdown]
+    with: [org.c.notes, org.d.notes]
   - match: [text/plain]
     with: [org.a.edit, org.b.edit, loupe]
 `
@@ -85,5 +94,17 @@ func TestOneWord(t *testing.T) {
 		if got := oneWord(title); got != want {
 			t.Errorf("oneWord(%q) = %v, want %v", title, got, want)
 		}
+	}
+}
+
+// TestGenerateConfigCase checks that IDs that differ by case only, as those of a package and
+// of a copy in the home directory, make a configuration that loads: names ignore case.
+func TestGenerateConfigCase(t *testing.T) {
+	g, err := generateConfig(map[string][]string{"application/pdf": {"Zotero", "zotero"}}, func(string) string { return "Zotero" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := mustParse(t, string(g.data)); len(c.Rules[0].With) != 2 || c.Apps[c.Rules[0].With[0]].Desktop != "Zotero" || c.Apps[c.Rules[0].With[1]].Desktop != "zotero" {
+		t.Errorf("got\n%s\nwant both applications, in order", g.data)
 	}
 }

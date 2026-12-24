@@ -44,6 +44,7 @@ Keys:
 	cmd.Flags().BoolVarP(&dryRun, "dry-run", "n", false, "print each command, as a shell line, instead of running it")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the files and applications of each pick as JSON, open nothing")
 	cmd.Flags().Var(&terminal, "terminal", terminalUsage)
+	cobra.CheckErr(cmd.RegisterFlagCompletionFunc("terminal", completeTerminal))
 	cmd.Flags().SetInterspersed(false) // after the first file, a file named -n is a file
 	return cmd
 }

@@ -20,8 +20,9 @@ type Config struct {
 	Apps  map[string]App `yaml:"apps"`
 	Rules []Rule         `yaml:"rules"`
 
-	cache map[string]bool // installed, by app name
-	here  bool            // terminal applications run in this terminal
+	cache map[string]bool   // installed, by app name
+	names map[string]string // app name, by name or alias in lowercase: names ignore case
+	here  bool              // terminal applications run in this terminal
 }
 
 // Rule associates file types with applications, the default first.
@@ -127,15 +128,15 @@ func parseConfig(r io.Reader) (*Config, error) {
 		}
 		c.Apps[name] = a
 	}
-	if _, ok := c.Apps["xdg-open"]; !ok {
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(c.Apps)), func(n string) bool { return strings.EqualFold(n, "xdg-open") }) {
 		// Without xdg-utils, the opener of GLib or KDE, which reads one file per run. Not
 		// kioclient exec nor exo-open: they run the executable or the launcher they open.
 		run, _ := firstFound([]string{"xdg-open"}, []string{"gio", "open"}, []string{"kde-open"}, []string{"kde-open5"})
 		cmd := strings.Join(run, " ")
 		c.Apps["xdg-open"] = App{GUI: cmd, Each: true, kind: "gui", value: cmd}
 	}
-	aliases, err := c.aliases()
-	if err != nil {
+	var err error
+	if c.names, err = c.index(); err != nil {
 		return nil, err
 	}
 	for i, r := range c.Rules {
@@ -143,51 +144,46 @@ func parseConfig(r io.Reader) (*Config, error) {
 			return nil, fmt.Errorf("rule %d: needs match and with", i+1)
 		}
 		for j, name := range r.With {
-			if key, ok := aliases[name]; ok {
-				name = key
-				r.With[j] = key
-			}
-			if _, ok := c.Apps[name]; !ok {
+			key, ok := c.appNamed(name)
+			if !ok {
 				return nil, fmt.Errorf("rule %d: unknown app %q: define it under apps", i+1, name)
 			}
+			r.With[j] = key
 		}
 	}
-	c.Rules = append(c.Rules, Rule{Match: []string{"*"}, With: []string{"xdg-open"}})
+	xdgOpen, _ := c.appNamed("xdg-open")
+	c.Rules = append(c.Rules, Rule{Match: []string{"*"}, With: []string{xdgOpen}})
 	return c, nil
 }
 
-// aliases returns the application name of each alias. It fails when an alias could also mean
-// another application.
-func (c *Config) aliases() (map[string]string, error) {
+// index returns the application name of each name and alias, in lowercase: names ignore
+// case. It fails when a name or an alias could also mean another application.
+func (c *Config) index() (map[string]string, error) {
 	names := map[string]string{}
-	for _, n := range slices.Sorted(maps.Keys(c.Apps)) {
+	keys := slices.Sorted(maps.Keys(c.Apps))
+	for _, n := range keys {
+		if other, taken := names[strings.ToLower(n)]; taken {
+			return nil, fmt.Errorf("apps.%s: the app %q has this name already, case aside", n, other)
+		}
+		names[strings.ToLower(n)] = n
+	}
+	for _, n := range keys {
 		alias := c.Apps[n].Alias
-		if alias == "" || alias == n {
+		if alias == "" || strings.EqualFold(alias, n) {
 			continue
 		}
-		other, taken := names[alias]
-		if _, ok := c.Apps[alias]; ok {
-			other, taken = alias, true
-		}
-		if taken {
+		if other, taken := names[strings.ToLower(alias)]; taken {
 			return nil, fmt.Errorf("apps.%s: alias %q already names the app %q", n, alias, other)
 		}
-		names[alias] = n
+		names[strings.ToLower(alias)] = n
 	}
 	return names, nil
 }
 
-// named reports whether name is the name or the alias of an application.
-func (c *Config) named(name string) bool {
-	if _, ok := c.Apps[name]; ok {
-		return true
-	}
-	for _, a := range c.Apps {
-		if a.Alias == name {
-			return true
-		}
-	}
-	return false
+// appNamed returns the name of the application called name, or with that alias, case aside.
+func (c *Config) appNamed(name string) (string, bool) {
+	n, ok := c.names[strings.ToLower(name)]
+	return n, ok
 }
 
 // check sets the kind of a, and fails unless exactly one kind field is set.

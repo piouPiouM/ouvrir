@@ -14,9 +14,14 @@ func newSchemaCmd() *cobra.Command {
 (Neovim with yamlls, VS Code with the YAML extension) use it to complete and check
 config.yaml, through the modeline on its first line.
 
-A configuration written by ouvrir init points to the published schema. To work
-offline, write the schema of this binary next to the configuration, and point
-the modeline to it.`,
+It completes the match of rules with the MIME types and file extensions of the
+shared MIME database of this machine, and their with with the names and aliases
+of the applications of the configuration. Any other value stays valid: a glob, or
+a name in another case.
+
+A configuration that ouvrir writes (init, info scan) points to config.schema.json
+next to it, and ouvrir writes that schema each time it writes the configuration.
+After editing the applications by hand, write it again.`,
 		Example: `  ouvrir schema > ~/.config/ouvrir/config.schema.json
   # then, as the first line of config.yaml:
   # yaml-language-server: $schema=./config.schema.json`,

@@ -64,8 +64,13 @@ at a time, the complete entry follows on stderr.`,
   ouvrir info app firefox         desktop: org.mozilla.firefox
   ouvrir info app proton          every application with proton in its name
   ouvrir info app -e "Proton Pass"   this one only`,
-		Args:              usage(cobra.ExactArgs(1)),
-		ValidArgsFunction: cobra.NoFileCompletions,
+		Args: usage(cobra.ExactArgs(1)),
+		ValidArgsFunction: func(_ *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			if len(args) > 0 {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+			return ouvrir.InstalledNames(), cobra.ShellCompDirectiveNoFileComp
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ouvrir.AppKind(args[0], exact, options(cmd, false))
 		},

@@ -199,7 +199,7 @@ func TestShortID(t *testing.T) {
 }
 
 func TestKeyed(t *testing.T) {
-	c := mustParse(t, "apps: { Maps: maps, Web Browser: { cmd: web, alias: Epiphany } }")
+	c := mustParse(t, "apps: { maps: maps, Web Browser: { cmd: web, alias: epiphany } }")
 	var apps []foundApp
 	for _, id := range []string{"org.gnome.Maps", "org.gnome.Boxes", "org.gnome.Epiphany", "org.gnome.Files", "org.kde.Files", "org.example.vim", "vim", "plain"} {
 		apps = append(apps, foundApp{id: id, name: id, App: App{Desktop: id}})
@@ -210,9 +210,9 @@ func TestKeyed(t *testing.T) {
 		got[key] = a.Desktop + a.AppImage
 	}
 	want := map[string]string{
-		"org.gnome.Maps":     "org.gnome.Maps", // Maps is in the configuration
+		"org.gnome.Maps":     "org.gnome.Maps", // maps is in the configuration, and names ignore case
 		"Boxes":              "org.gnome.Boxes",
-		"org.gnome.Epiphany": "org.gnome.Epiphany", // Epiphany is an alias in the configuration
+		"org.gnome.Epiphany": "org.gnome.Epiphany", // epiphany is an alias in the configuration
 		"org.gnome.Files":    "org.gnome.Files",    // two new Files
 		"org.kde.Files":      "org.kde.Files",
 		"org.example.vim":    "org.example.vim",
@@ -481,4 +481,38 @@ func contrast(a, b color.Color) float64 {
 	}
 	x, y := luminance(a), luminance(b)
 	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+}
+
+func TestInstalledNames(t *testing.T) {
+	machine(t)
+	got := InstalledNames()
+	for _, want := range []string{"firefox\tFirefox", "Loupe\tLoupe", "Telegram\tTelegram", "Krita-5.2\t~/My-Apps/Krita-5.2.AppImage", "Box\tBox"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("InstalledNames() = %q, want it to contain %q", got, want)
+		}
+	}
+	for _, hidden := range []string{"hidden\tHandler", "Handler\tHandler"} {
+		if slices.Contains(got, hidden) {
+			t.Errorf("InstalledNames() has %q, hidden from the menus", hidden)
+		}
+	}
+	if !slices.IsSorted(got) {
+		t.Errorf("InstalledNames() = %q, want them sorted", got)
+	}
+}
+
+func TestAppNames(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, "ouvrir"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	config := "apps: { Chromium: { gui: chromium, alias: web }, nvim: nvim }\nrules: [{ match: [.html], with: [chromium] }]"
+	if err := os.WriteFile(filepath.Join(dir, "ouvrir", "config.yaml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Chromium\tgui: chromium", "web\talias of Chromium", "nvim\tcmd: nvim", "xdg-open\tgui: xdg-open"}
+	if got := AppNames(); !slices.Equal(got, want) {
+		t.Errorf("AppNames() = %q, want %q", got, want)
+	}
 }

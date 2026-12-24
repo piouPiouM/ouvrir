@@ -72,9 +72,11 @@ Exit status:
 		},
 	}
 	root.Flags().BoolVarP(&dryRun, "dry-run", "n", false, "print each command, as a shell line, instead of running it")
-	root.Flags().StringVar(&app, "app", "", "open with the application of this `name` or alias in the configuration, whatever the type")
+	root.Flags().StringVar(&app, "app", "", "open with the application of this `name` or alias in the configuration, case ignored, whatever the type")
 	root.Flags().Var(&terminal, "terminal", terminalUsage)
 	root.Flags().SetInterspersed(false) // after the first file, a file named -n is a file
+	cobra.CheckErr(root.RegisterFlagCompletionFunc("app", completeApps))
+	cobra.CheckErr(root.RegisterFlagCompletionFunc("terminal", completeTerminal))
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 	root.AddCommand(newPickCmd(), newCheckCmd(), newInitCmd(), newInfoCmd(), newSchemaCmd())
 	return root
@@ -143,6 +145,20 @@ func (f *terminalFlag) options(cmd *cobra.Command, dryRun bool) ouvrir.Options {
 	o := options(cmd, dryRun)
 	o.Terminal = ouvrir.TerminalMode(*f)
 	return o
+}
+
+// completeApps completes the names and aliases of the applications of the configuration.
+func completeApps(*cobra.Command, []string, string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	return ouvrir.AppNames(), cobra.ShellCompDirectiveNoFileComp
+}
+
+// completeTerminal completes the values of --terminal.
+func completeTerminal(*cobra.Command, []string, string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	return []cobra.Completion{
+		cobra.CompletionWithDesc("auto", "here in the foreground of a terminal, else new"),
+		cobra.CompletionWithDesc("here", "in the terminal of ouvrir"),
+		cobra.CompletionWithDesc("new", "in a new terminal"),
+	}, cobra.ShellCompDirectiveNoFileComp
 }
 
 // completeFiles lets the shell complete file names.

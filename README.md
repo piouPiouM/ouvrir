@@ -158,7 +158,7 @@ when it runs in the foreground of that terminal, so a compositor keybinding star
 VT login gets a new terminal too. `--terminal here` or `--terminal new` forces either.
 
 `ouvrir --app` opens the files with one application of the [configuration](#applications),
-by name or alias, whatever their type:
+by name or alias, case ignored, whatever their type:
 
 ```sh
 ouvrir --app GIMP photo.jpg
@@ -238,6 +238,24 @@ rules:
 Without a configuration file, every file opens with `xdg-open`.
 [`config.example.yaml`](config.example.yaml) shows every kind of application.
 
+### Editor completion
+
+Editors that run `yaml-language-server` (Neovim with `yamlls`, VS Code with the YAML
+extension) complete and check the configuration from its JSON schema, named on its first
+line. `ouvrir schema` prints the schema completed for this machine: `match` offers the MIME
+types and file extensions of the shared MIME database, and `with` the names and aliases of
+the applications of the configuration, each with its kind. Any other value stays valid.
+
+A configuration that `ouvrir` writes (`init`, `info scan`) points to `config.schema.json`
+next to it, and `ouvrir` writes that schema each time it writes the configuration. For a
+hand-written one, or after editing the applications by hand:
+
+```sh
+ouvrir schema > ~/.config/ouvrir/config.schema.json
+# then, as the first line of config.yaml:
+# yaml-language-server: $schema=./config.schema.json
+```
+
 ### Applications
 
 Each application under `apps` has one kind:
@@ -264,6 +282,9 @@ Each application also takes these options:
 | `env`   | Environment variables for the application.                                                                              | `env: { DESKTOPINTEGRATION: "1" }` |
 | `each`  | One run per file, for an application that opens a single file at a time. `desktop` ignores it: its `Exec` line decides. | `{ cmd: jless, each: true }`       |
 | `alias` | A shorter name to use in [rules](#rules). It must not name another application.                                         | `alias: loupe`                     |
+
+Names and aliases ignore case, in `with` lists and with `--app`: `GIMP` and `gimp` are the
+same application, and two applications cannot differ by case only.
 
 ### Rules
 
@@ -330,9 +351,10 @@ the `mimeapps.list` files that `xdg-mime default` and file managers write, deskt
 specific ones first. Each installed desktop entry becomes a `desktop` application, under
 its name in the menus, and each list of applications a rule with the MIME types that use
 it, defaults then added associations. Applications with the same name get their desktop ID
-after it, as in `Text Editor (org.gnome.TextEditor)`. Each also gets a lowercase `alias`,
-which the rules use: its name when it is one word (`firefox`), else the last part of its
-desktop ID (`loupe` for `org.gnome.Loupe`), or the whole ID when two would share it. URL
+after it, as in `Text Editor (org.gnome.TextEditor)`. An application whose name is more
+than one word also gets a lowercase `alias`, which the rules use: the last part of its
+desktop ID (`loupe` for `org.gnome.Loupe`), or the whole ID when two would share it. A
+one-word name (`Firefox`) needs none: names ignore case. URL
 schemes (`x-scheme-handler/*`) and volume types (`x-content/*`) are left out.
 
 ```sh
@@ -357,8 +379,9 @@ name is safe. A command that uses `$` without tokens gets no files appended: use
 ## Shell completion
 
 `ouvrir completion SHELL` prints the completion script of bash, zsh, fish or
-powershell. It completes the commands, their flags, and file names. Install it once per
-user, then open a new shell:
+powershell. It completes the commands, their flags, and file names; the names and aliases
+of the configuration after `--app`, `auto`, `here` and `new` after `--terminal`, and the
+installed applications after `info app`. Install it once per user, then open a new shell:
 
 ```sh
 # bash (needs the bash-completion package)
