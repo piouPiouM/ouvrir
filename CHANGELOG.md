@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.2.0](https://github.com/piouPiouM/ouvrir/compare/v1.1.0...v1.2.0) (2026-12-24)
+
+
+### Features
+
+* complete application names in the shell and in the editor ([#29](https://github.com/piouPiouM/ouvrir/issues/29)) ([48e675e](https://github.com/piouPiouM/ouvrir/commit/48e675e82a9d142a85249e93abf163f1b57ec030b71adaa7c9fa4c695f356850))
+* **config:** name applications by a short key, and add ouvrir migrate ([#32](https://github.com/piouPiouM/ouvrir/issues/32)) ([41ef7a1](https://github.com/piouPiouM/ouvrir/commit/41ef7a103b593ffa52a4c5161ba522749339865e0b17f87835b1d835c5fd4037))
+* **pick:** suggest the installed applications missing from the configuration ([#30](https://github.com/piouPiouM/ouvrir/issues/30)) ([3e73352](https://github.com/piouPiouM/ouvrir/commit/3e733523008563462a36a28c19bd46700bd25cb3711311650d1f9c7c91f25fd5))
+* **scan:** remove the applications unticked in the list ([#31](https://github.com/piouPiouM/ouvrir/issues/31)) ([eb0d075](https://github.com/piouPiouM/ouvrir/commit/eb0d0755ee67d61c42afb5a6c27dff12d7fb607894ed07615693ed61c134e256))
+
 ## [1.1.0](https://github.com/piouPiouM/ouvrir/compare/v1.0.0...v1.1.0) (2026-12-20)
 
 
