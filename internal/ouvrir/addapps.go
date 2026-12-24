@@ -38,11 +38,13 @@ func (a App) MarshalYAML() (any, error) {
 	return n, nil
 }
 
-// configEdit is a change to a configuration: apps to add, rules as they become, by index,
-// and new rules, by the index of the rule they go before: the last index, of the rule of
-// ouvrir, for the end. Their with lists name the applications by name.
+// configEdit is a change to a configuration: apps to add or to remove, rules as they become,
+// by index, one without with going, and new rules, by the index of the rule they go before:
+// the last index, of the rule of ouvrir, for the end. Their with lists name the
+// applications by name.
 type configEdit struct {
 	apps     map[string]App
+	removed  []string // names of apps
 	rules    map[int]Rule
 	added    map[int][]Rule
 	defaults []string // the applications made the default, to say so
@@ -73,6 +75,7 @@ func editConfig(data []byte, e configEdit) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	e.added = sortedMatches(e.added)
 	if len(e.rules)+len(e.added) > 0 && e.base != nil && !reflect.DeepEqual(old.Rules, e.base) {
 		// By index, the change would land on other rules.
 		return nil, errors.New("the rules of the configuration changed since ouvrir read them: nothing written, run it again")
@@ -91,6 +94,18 @@ func editConfig(data []byte, e configEdit) ([]byte, error) {
 	return out, nil
 }
 
+// sortedMatches returns added with the match list of each rule sorted. The with lists keep
+// their order: the default comes first.
+func sortedMatches(added map[int][]Rule) map[int][]Rule {
+	sorted := make(map[int][]Rule, len(added))
+	for i, rules := range added {
+		for _, r := range rules {
+			sorted[i] = append(sorted[i], Rule{Match: slices.Sorted(slices.Values(r.Match)), With: r.With})
+		}
+	}
+	return sorted
+}
+
 // editText makes the change e to the text data of the configuration old: the with lists of
 // its rules, its new rules, then its new apps.
 func editText(data []byte, old *Config, e configEdit) ([]byte, error) {
@@ -99,7 +114,12 @@ func editText(data []byte, old *Config, e configEdit) ([]byte, error) {
 	indexes = slices.Compact(slices.Sorted(slices.Values(append(indexes, slices.Collect(maps.Keys(e.added))...))))
 	for _, i := range slices.Backward(indexes) { // the last first: the rules before keep their index
 		if r, ok := e.rules[i]; ok {
-			if data, err = setWith(data, i, old, r.With); err != nil {
+			if len(r.With) == 0 {
+				data, err = removeRule(data, i)
+			} else {
+				data, err = setWith(data, i, old, r.With)
+			}
+			if err != nil {
 				return nil, err
 			}
 		}
@@ -107,6 +127,11 @@ func editText(data []byte, old *Config, e configEdit) ([]byte, error) {
 			if data, err = addRules(data, i, e.added[i]); err != nil {
 				return nil, err
 			}
+		}
+	}
+	for _, n := range e.removed {
+		if data, err = removeApp(data, n); err != nil {
+			return nil, err
 		}
 	}
 	if len(e.apps) > 0 {
@@ -117,15 +142,12 @@ func editText(data []byte, old *Config, e configEdit) ([]byte, error) {
 
 // applies reports whether c is old with the change e, and nothing else.
 func applies(c, old *Config, e configEdit) bool {
-	for n, a := range old.Apps {
-		if !reflect.DeepEqual(c.Apps[n], a) {
-			return false
-		}
+	apps := maps.Clone(old.Apps)
+	for _, n := range e.removed {
+		delete(apps, n)
 	}
 	for n := range e.apps {
-		if _, ok := c.Apps[n]; !ok {
-			return false
-		}
+		apps[n] = c.Apps[n]
 	}
 	rules := slices.Clone(old.Rules)
 	for i, r := range e.rules {
@@ -134,7 +156,12 @@ func applies(c, old *Config, e configEdit) bool {
 	for _, i := range slices.Backward(slices.Sorted(maps.Keys(e.added))) {
 		rules = slices.Insert(rules, i, e.added[i]...)
 	}
-	return len(c.Apps) == len(old.Apps)+len(e.apps) && reflect.DeepEqual(c.Rules, rules)
+	rules = slices.DeleteFunc(rules, func(r Rule) bool { return len(r.With) == 0 })
+	if slices.ContainsFunc(e.removed, func(n string) bool { return strings.EqualFold(n, "xdg-open") }) {
+		// parseConfig adds its own back, and names it in the last rule.
+		apps["xdg-open"], rules[len(rules)-1] = c.Apps["xdg-open"], c.Rules[len(c.Rules)-1]
+	}
+	return reflect.DeepEqual(c.Apps, apps) && reflect.DeepEqual(c.Rules, rules)
 }
 
 // byHand returns what to write in the configuration old to make the change e.
@@ -147,7 +174,14 @@ func byHand(old *Config, e configEdit) string {
 		}
 		s += " Add these under apps:\n" + entries
 	}
+	if len(e.removed) > 0 {
+		s += "\nRemove these from apps: " + shownList(e.removed)
+	}
 	for _, i := range slices.Sorted(maps.Keys(e.rules)) {
+		if len(e.rules[i].With) == 0 {
+			s += fmt.Sprintf("\nRemove rule %d", i+1)
+			continue
+		}
 		s += fmt.Sprintf("\nSet the with of rule %d to %s", i+1, shownList(e.rules[i].With))
 	}
 	for _, i := range slices.Sorted(maps.Keys(e.added)) {
@@ -162,19 +196,87 @@ func byHand(old *Config, e configEdit) string {
 	return s
 }
 
-// ruleNodes returns the nodes of the rules of the document doc, and the key and value of
-// rules: nil when it has none.
+// ruleNodes returns the key and value of rules in the document doc: nil when it has none.
 func ruleNodes(doc *yaml.Node) (key, value *yaml.Node) {
+	key, value, _ = rootKey(doc, "rules")
+	return key, value
+}
+
+// rootKey returns the key name of the document doc and its value, and the line of the key
+// that follows it, or 0: nil when doc has no such key.
+func rootKey(doc *yaml.Node, name string) (key, value *yaml.Node, next int) {
 	if len(doc.Content) == 0 {
-		return nil, nil
+		return nil, nil, 0
 	}
 	root := doc.Content[0]
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value == "rules" {
-			return root.Content[i], root.Content[i+1]
+		if root.Content[i].Value == name {
+			if i+2 < len(root.Content) {
+				next = root.Content[i+2].Line
+			}
+			return root.Content[i], root.Content[i+1], next
 		}
 	}
-	return nil, nil
+	return nil, nil, 0
+}
+
+// removeRule returns data without rule i.
+func removeRule(data []byte, i int) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	_, rules, after := rootKey(&doc, "rules")
+	if rules == nil || rules.Kind != yaml.SequenceNode || rules.Style&yaml.FlowStyle != 0 || i >= len(rules.Content) {
+		return nil, errors.New("rules is not a block, one rule per item")
+	}
+	if i+1 < len(rules.Content) {
+		after = rules.Content[i+1].Line
+	}
+	item := rules.Content[i]
+	return removeLines(data, item.Line, after, rules.Column-1) // the column of its dash
+}
+
+// removeApp returns data without the application name of apps.
+func removeApp(data []byte, name string) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	_, apps, after := rootKey(&doc, "apps")
+	if apps == nil || apps.Kind != yaml.MappingNode || apps.Style&yaml.FlowStyle != 0 {
+		return nil, errors.New("apps is not a block, one application per line")
+	}
+	for i := 0; i+1 < len(apps.Content); i += 2 {
+		if key := apps.Content[i]; key.Value == name {
+			if i+2 < len(apps.Content) {
+				after = apps.Content[i+2].Line
+			}
+			return removeLines(data, key.Line, after, key.Column-1)
+		}
+	}
+	return nil, fmt.Errorf("apps.%s not found", shown(name))
+}
+
+// removeLines returns data without its lines from the line first, counted from 1, to the
+// line after, or the end when 0. The blank lines and the comments indented by indent at
+// most before after stay: they go with what follows.
+func removeLines(data []byte, first, after, indent int) ([]byte, error) {
+	lines := slices.Collect(strings.Lines(string(data)))
+	if n := len(lines); n > 0 && !strings.HasSuffix(lines[n-1], "\n") {
+		lines[n-1] += "\n"
+	}
+	end := len(lines)
+	if after > 0 {
+		end = after - 1
+	}
+	for end > first && endsBlock(lines[end-1], indent+1) {
+		end--
+	}
+	if !strings.HasPrefix(strings.TrimLeft(lines[first-1], " "), "-") && !strings.Contains(lines[first-1], ":") {
+		return nil, errors.New("unexpected layout")
+	}
+	return []byte(strings.Join(slices.Delete(lines, first-1, end), "")), nil
 }
 
 // setWith returns data with the with list of rule i replaced by names, written in the style
@@ -309,29 +411,32 @@ func addRules(data []byte, before int, rules []Rule) ([]byte, error) {
 		}
 	}
 	block := header
+	indent := strings.Repeat(" ", dash)
 	for _, r := range rules {
-		match, err := yamlFlow(r.Match)
+		match, err := yamlBlock(r.Match, indent+"    ")
 		if err != nil {
 			return nil, err
 		}
-		with, err := yamlFlow(r.With)
+		with, err := yamlBlock(r.With, indent+"    ") // the default first: never sorted
 		if err != nil {
 			return nil, err
 		}
-		indent := strings.Repeat(" ", dash)
-		block += indent + "- match: " + match + "\n" + indent + "  with: " + with + "\n"
+		block += indent + "- match:\n" + match + indent + "  with:\n" + with
 	}
 	return []byte(strings.Join(slices.Insert(lines, at, block), "")), nil
 }
 
-// yamlFlow returns items as a YAML list on one line: [a, b].
-func yamlFlow(items []string) (string, error) {
-	n := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+// yamlBlock returns items as a YAML list, one "- item" line each after indent.
+func yamlBlock(items []string, indent string) (string, error) {
+	var b strings.Builder
 	for _, it := range items {
-		n.Content = append(n.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: it})
+		item, err := yaml.Marshal(&yaml.Node{Kind: yaml.ScalarNode, Value: it})
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(indent + "- " + string(item))
 	}
-	b, err := yaml.Marshal(n)
-	return strings.TrimSuffix(string(b), "\n"), err
+	return b.String(), nil
 }
 
 // byteOffset returns the offset in line of the column, counted in characters from 1, as the
@@ -440,4 +545,14 @@ func insertApps(data []byte, apps map[string]App) ([]byte, error) {
 func endsBlock(line string, indent int) bool {
 	text := strings.TrimLeft(line, " ")
 	return strings.TrimSpace(text) == "" || text[0] == '#' && len(line)-len(text) < indent
+}
+
+// yamlFlow returns items as a YAML list on one line: [a, b].
+func yamlFlow(items []string) (string, error) {
+	n := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+	for _, it := range items {
+		n.Content = append(n.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: it})
+	}
+	b, err := yaml.Marshal(n)
+	return strings.TrimSuffix(string(b), "\n"), err
 }

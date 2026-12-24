@@ -465,6 +465,7 @@ func TestSchema(t *testing.T) {
 		{"app", s.Definitions["appObject"].Properties, yamlKeys(App{})},
 		{"settings", s.Definitions["settings"].Properties, yamlKeys(Settings{})},
 		{"pick settings", s.Definitions["pickSettings"].Properties, yamlKeys(PickSettings{})},
+		{"scan settings", s.Definitions["scanSettings"].Properties, yamlKeys(ScanSettings{})},
 	} {
 		got := slices.Sorted(func(yield func(string) bool) {
 			for k := range tt.schema {
@@ -681,7 +682,7 @@ func TestPickAllShared(t *testing.T) {
 		t.Errorf("d on the default: changes %+v, %v, want none", none, err)
 	}
 	got, err := editConfig([]byte(yaml), e)
-	want := "apps: { loupe: loupe, nvim: nvim, gimp: gimp }\nrules:\n  - match: [image/png]\n    with: [gimp, loupe]\n  - match: [image/jpeg, image/png]\n    with: [loupe]\n  - match: [.md]\n    with: [loupe, nvim]\n"
+	want := "apps: { loupe: loupe, nvim: nvim, gimp: gimp }\nrules:\n  - match:\n      - image/png\n    with:\n      - gimp\n      - loupe\n  - match: [image/jpeg, image/png]\n    with: [loupe]\n  - match: [.md]\n    with: [loupe, nvim]\n"
 	if err != nil || string(got) != want {
 		t.Errorf("editConfig() = %v\n%s\nwant\n%s", err, got, want)
 	}
@@ -1104,14 +1105,14 @@ func TestEditConfig(t *testing.T) {
 			"apps: { nvim: nvim }\nrules:\n  -   match: [.md]\n      with: [nvim]\n",
 			nil,
 			map[int][]Rule{0: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
-			"apps: { nvim: nvim }\nrules:\n  - match: [text/plain]\n    with: [X]\n  -   match: [.md]\n      with: [nvim]\n",
+			"apps: { nvim: nvim }\nrules:\n  - match:\n      - text/plain\n    with:\n      - X\n  -   match: [.md]\n      with: [nvim]\n",
 		},
 		{
 			"new rule, after a dash alone",
 			"apps: { nvim: nvim }\nrules:\n-\n match: [.md]\n with: [nvim]\n",
 			nil,
 			map[int][]Rule{1: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
-			"apps: { nvim: nvim }\nrules:\n-\n match: [.md]\n with: [nvim]\n- match: [text/plain]\n  with: [X]\n",
+			"apps: { nvim: nvim }\nrules:\n-\n match: [.md]\n with: [nvim]\n- match:\n    - text/plain\n  with:\n    - X\n",
 		},
 		{
 			"folded list, short again",
@@ -1132,28 +1133,35 @@ func TestEditConfig(t *testing.T) {
 			"apps: { nvim: nvim }\nrules:\n- match: [.md]\n  with: [nvim]\n\n# the end\n",
 			nil,
 			map[int][]Rule{1: {{Match: []string{"text/plain"}, With: []string{"nvim", "X"}}}},
-			"apps: { nvim: nvim }\nrules:\n- match: [.md]\n  with: [nvim]\n- match: [text/plain]\n  with: [nvim, X]\n\n# the end\n",
+			"apps: { nvim: nvim }\nrules:\n- match: [.md]\n  with: [nvim]\n- match:\n    - text/plain\n  with:\n    - nvim\n    - X\n\n# the end\n",
 		},
 		{
 			"new rule, without rules",
 			"apps: { nvim: nvim }",
 			nil,
 			map[int][]Rule{0: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
-			"apps: { nvim: nvim }\nrules:\n  - match: [text/plain]\n    with: [X]\n",
+			"apps: { nvim: nvim }\nrules:\n  - match:\n      - text/plain\n    with:\n      - X\n",
 		},
 		{
 			"new rule, empty rules",
 			"rules: []\napps: { nvim: nvim }\n",
 			nil,
 			map[int][]Rule{0: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
-			"rules:\n  - match: [text/plain]\n    with: [X]\napps: { nvim: nvim }\n",
+			"rules:\n  - match:\n      - text/plain\n    with:\n      - X\napps: { nvim: nvim }\n",
+		},
+		{
+			"new rule, match sorted, with in order",
+			"rules: []\napps: { nvim: nvim }\n",
+			nil,
+			map[int][]Rule{0: {{Match: []string{"text/plain", ".txt"}, With: []string{"X", "nvim"}}}},
+			"rules:\n  - match:\n      - .txt\n      - text/plain\n    with:\n      - X\n      - nvim\napps: { nvim: nvim }\n",
 		},
 		{
 			"new rule, before a rule, and its comment",
 			"apps: { nvim: nvim }\nrules:\n  - match: [.md]\n    with: [nvim]\n\n  # images\n  - match: [image/png, image/jpeg]\n    with: [nvim]\n",
 			map[int]Rule{0: {Match: []string{".md"}, With: []string{"nvim", "X"}}},
 			map[int][]Rule{1: {{Match: []string{"image/png"}, With: []string{"X", "nvim"}}}, 2: {{Match: []string{"text/plain"}, With: []string{"X"}}}},
-			"apps: { nvim: nvim }\nrules:\n  - match: [.md]\n    with: [nvim, X]\n  - match: [image/png]\n    with: [X, nvim]\n\n  # images\n  - match: [image/png, image/jpeg]\n    with: [nvim]\n  - match: [text/plain]\n    with: [X]\n",
+			"apps: { nvim: nvim }\nrules:\n  - match: [.md]\n    with: [nvim, X]\n  - match:\n      - image/png\n    with:\n      - X\n      - nvim\n\n  # images\n  - match: [image/png, image/jpeg]\n    with: [nvim]\n  - match:\n      - text/plain\n    with:\n      - X\n",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1217,5 +1225,86 @@ func TestSavePick(t *testing.T) {
 	edited := strings.Replace(strings.Replace(yaml, "with: [vi]", "with: [vi, bat]", 1), "alias: vi }\n", "alias: vi }\n  bat: bat\n", 1)
 	if _, err := editConfig([]byte(edited), e); err == nil {
 		t.Error("editConfig() of rules changed since must fail: it would drop bat")
+	}
+}
+
+// TestEditConfigRemove checks that removed applications leave apps and the with lists, that
+// a rule left without any goes, and that the comments of what follows stay.
+func TestEditConfigRemove(t *testing.T) {
+	const in = `apps:
+  # terminal
+  nvim: { cmd: nvim, alias: vi }
+  bat:
+    cmd: bat
+    args: [--paging=always]
+
+  # images
+  Image Viewer: { gui: loupe, alias: loupe }
+
+rules:
+  - match: [.md]
+    with: [vi, bat]
+  # only bat
+  - match: [text/*]
+    with:
+      - bat
+  - match: [image/*]
+    with: [loupe, vi]
+`
+	c := mustParse(t, in)
+	e := c.removal([]string{"bat", "Image Viewer"})
+	got, err := editConfig([]byte(in), e)
+	const want = `apps:
+  # terminal
+  nvim: { cmd: nvim, alias: vi }
+
+  # images
+
+rules:
+  - match: [.md]
+    with: [vi]
+  # only bat
+  - match: [image/*]
+    with: [vi]
+`
+	if err != nil || string(got) != want {
+		t.Errorf("editConfig() = %v\n%s\nwant\n%s", err, got, want)
+	}
+	got, err = editConfig([]byte(in), c.removal([]string{"nvim", "bat", "Image Viewer"}))
+	if err != nil || strings.Contains(string(got), "match") || strings.Contains(string(got), "cmd") {
+		t.Errorf("editConfig() of all = %v\n%s", err, got)
+	}
+	_, err = editConfig([]byte("apps: { nvim: nvim, bat: bat }\n"), configEdit{removed: []string{"bat"}})
+	if err == nil || !strings.Contains(err.Error(), "Remove these from apps: bat") {
+		t.Errorf("editConfig() of a flow apps = %v, want what to write by hand", err)
+	}
+	// ouvrir adds its own xdg-open once the one of the file is gone.
+	for _, n := range []string{"xdg-open", "XDG-Open"} {
+		in := "apps:\n  " + n + ": { gui: firefox }\n  nvim: nvim\nrules:\n  - match: [.md]\n    with: [nvim, xdg-open]\n"
+		got, err := editConfig([]byte(in), mustParse(t, in).removal([]string{n}))
+		if err != nil || string(got) != "apps:\n  nvim: nvim\nrules:\n  - match: [.md]\n    with: [nvim]\n" {
+			t.Errorf("editConfig() without %s = %v\n%s", n, err, got)
+		}
+	}
+	// The comment above a name that goes stays with the next one.
+	const list = "apps:\n  bat: bat\n  nvim: nvim\nrules:\n  - match: [.md]\n    with:\n      # terminal\n      - bat # pager\n      - nvim # editor\n"
+	got, err = editConfig([]byte(list), mustParse(t, list).removal([]string{"bat"}))
+	if err != nil || string(got) != "apps:\n  nvim: nvim\nrules:\n  - match: [.md]\n    with:\n      # terminal\n      - nvim # editor\n" {
+		t.Errorf("editConfig() of a commented list = %v\n%s", err, got)
+	}
+	// A name and its alias in one list keep their lines.
+	const twice = "apps:\n  bat: bat\n  nvim: { cmd: nvim, alias: vi }\nrules:\n  - match: [.md]\n    with:\n      - nvim # editor\n      - vi\n      - bat\n"
+	got, err = editConfig([]byte(twice), mustParse(t, twice).removal([]string{"bat"}))
+	if err != nil || !strings.HasSuffix(string(got), "    with:\n      - nvim # editor\n      - vi\n") {
+		t.Errorf("editConfig() of a name and its alias = %v\n%s", err, got)
+	}
+	const flow = "apps:\n  bat: bat\n  nvim: { cmd: nvim, alias: vi }\nrules:\n  - match: [.md]\n    with: [nvim, vi, bat]\n"
+	got, err = editConfig([]byte(flow), mustParse(t, flow).removal([]string{"bat"}))
+	if err != nil || !strings.HasSuffix(string(got), "    with: [nvim, vi]\n") {
+		t.Errorf("editConfig() of a name and its alias, on one line = %v\n%s", err, got)
+	}
+	_, err = editConfig([]byte("apps: { \"a\\eb\": a }\n"), configEdit{removed: []string{"a\x1bb"}})
+	if err == nil || strings.Contains(err.Error(), "\x1b") {
+		t.Errorf("editConfig() = %q, want the escape sequence of the name quoted", err)
 	}
 }

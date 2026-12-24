@@ -65,10 +65,15 @@ type appList struct {
 	cancelled bool
 }
 
+// newAppList returns the list of the scan: those of the configuration selected, to keep.
 func newAppList(apps []foundApp) appList {
 	filter := textinput.New()
 	filter.Prompt = "/"
-	return appList{all: scanColumns, filter: filter, selected: map[string]bool{}, height: listRows + listChrome}.sorted(apps, nameColumn)
+	selected := map[string]bool{}
+	for _, a := range apps {
+		selected[a.name] = a.configured
+	}
+	return appList{all: scanColumns, filter: filter, selected: selected, height: listRows + listChrome}.sorted(apps, nameColumn)
 }
 
 // newPickList returns the list of the pick of the applications apps for files, in this order.
@@ -78,13 +83,29 @@ func newPickList(apps []foundApp, files []string) appList {
 	return l.filtered()
 }
 
-// pickApps asks on the terminal which of apps to keep.
-func pickApps(apps []foundApp) ([]foundApp, error) {
+// pickApps asks on the terminal which of apps to keep: it returns those to add to the
+// configuration, and the names of those to remove from it.
+func pickApps(apps []foundApp) (added []foundApp, removed []string, err error) {
 	l, err := runList(newAppList(apps), "scan")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return slices.DeleteFunc(l.apps, func(a foundApp) bool { return !l.selected[a.name] }), nil
+	added, removed = l.changes()
+	return added, removed, nil
+}
+
+// changes returns the applications selected that the configuration does not have, and the
+// names of those it has that are no longer selected, once each.
+func (l appList) changes() (added []foundApp, removed []string) {
+	for _, a := range l.apps {
+		switch {
+		case a.configured && !l.selected[a.name] && !slices.Contains(removed, a.name):
+			removed = append(removed, a.name)
+		case !a.configured && l.selected[a.name]:
+			added = append(added, a)
+		}
+	}
+	return added, removed
 }
 
 // runList shows l on the terminal until it closes. flag names the command, for the error.
@@ -103,7 +124,7 @@ func runList(l appList, flag string) (appList, error) {
 		return l, err
 	}
 	l, ok := end.(appList)
-	if !ok || l.cancelled {
+	if !ok || !l.closed || l.cancelled { // not closed: SIGTERM ended it, without an answer
 		return l, errCancelled
 	}
 	return l, nil
@@ -265,9 +286,8 @@ func (l appList) offered() []foundApp {
 }
 
 // toggled selects rows, or none of them when all are selected. Those of the configuration
-// stay as they are: the scan removes nothing.
+// that are not selected leave it.
 func (l appList) toggled(rows []foundApp) appList {
-	rows = slices.DeleteFunc(slices.Clone(rows), func(a foundApp) bool { return a.configured })
 	all := !slices.ContainsFunc(rows, func(a foundApp) bool { return !l.selected[a.name] })
 	for _, a := range rows {
 		l.selected[a.name] = !all
@@ -332,18 +352,17 @@ func (l appList) View() tea.View {
 		}
 		header += pad(title, widths[i]) + "  "
 	}
-	count := 0
-	for _, on := range l.selected {
-		if on {
-			count++
-		}
+	added, removed := l.changes()
+	title, status := "Add to the configuration, or remove from it", fmt.Sprintf("%d of %d applications · %d selected · ", len(l.rows), len(offered), len(added))
+	if len(removed) > 0 {
+		status = styleFaint.Render(status) + styleKO.Render(fmt.Sprintf("%d removed", len(removed)))
+	} else {
+		status = styleFaint.Render(status + "0 removed")
 	}
-	title, status := "Add to the configuration", fmt.Sprintf("%d of %d applications · %d selected", len(l.rows), len(offered), count)
 	if l.picking() {
-		title, status = "Open with", fmt.Sprintf("%d of %d applications", len(l.rows), len(offered))
+		title, status = "Open with", styleFaint.Render(fmt.Sprintf("%d of %d applications", len(l.rows), len(offered)))
 		header = header[len("[ ] "):]
 	}
-	status = styleFaint.Render(status)
 	if l.filtering || l.filter.Value() != "" {
 		status = l.filter.View() + "  " + status
 	}
@@ -402,6 +421,9 @@ func (l appList) row(a foundApp, current bool, shownColumns []column, widths []i
 		}
 	} else if a.configured {
 		mark, tag, tagStyle = faint.Render("[✓] "), "in config", on(styleOK)
+		if !l.selected[a.name] {
+			mark = base.Render("[") + on(styleKO).Render("✗") + base.Render("] ")
+		}
 		for i := range styles {
 			styles[i] = faint.Italic(true)
 		}
@@ -462,7 +484,7 @@ func (l appList) help() string {
 	} else if n := len(l.apps) - len(l.offered()); n > 0 {
 		all = fmt.Sprintf(" • a show %d more that take no file", n)
 	}
-	return fmt.Sprintf("space select • / filter • s sort by %s • i %s app IDs%s\nenter add • esc %s",
+	return fmt.Sprintf("space select • / filter • s sort by %s • i %s app IDs%s\nenter save • esc %s",
 		strings.ToLower(l.columns()[l.nextSort()].title), ids, all, esc)
 }
 

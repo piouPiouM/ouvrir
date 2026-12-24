@@ -115,13 +115,17 @@ func ask(flag string, field huh.Field) error {
 		}
 		return msg
 	})
-	return form.
+	err = form.
 		WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return pickTheme(dark, line, width) })).
 		WithKeyMap(keys).
 		WithProgramOptions(clearOnCancel). // first: it replaces the options WithInput and WithOutput add
 		WithInput(tty).
 		WithOutput(tty).
 		Run()
+	if err == nil && form.State != huh.StateCompleted {
+		return huh.ErrUserAborted // SIGTERM ended it, without an answer
+	}
+	return err
 }
 
 // pickTheme is the theme of the forms, with the background line over the whole current line

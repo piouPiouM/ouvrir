@@ -176,6 +176,30 @@ func TestScan(t *testing.T) {
 			t.Errorf("%s = %q, want %q", tt.name, got, tt.want)
 		}
 	}
+	// The scan removes by name: an entry has the name of the application that runs the same,
+	// not of one that adds options to it.
+	c = mustParse(t, "apps: { a-diff: vim -d, b-diff: { cmd: vim, args: [-d] }, vim: vim, a-view: { gui: loupe --new }, viewer: { desktop: org.gnome.Loupe } }")
+	configured = nil
+	for _, a := range c.scan() {
+		if a.configured {
+			configured = append(configured, a.name)
+		}
+	}
+	if got := slices.Sorted(slices.Values(configured)); !slices.Equal(got, []string{"viewer", "vim"}) {
+		t.Errorf("configured = %q, want viewer and vim", got)
+	}
+}
+
+// TestScanXDGOpen checks that the scan offers to remove xdg-open only from a file that has it.
+func TestScanXDGOpen(t *testing.T) {
+	fakeMachine(t, map[string]string{"xdg-open": "", "gio": ""}, map[string]string{
+		"system/applications/opener.desktop": entry("Name=Opener\nExec=xdg-open %u"),
+	})
+	for config, want := range map[string][]string{"": {}, "apps: { xdg-open: { gui: xdg-open } }": {"xdg-open"}} {
+		if got := names(mustParse(t, config).scan()); !slices.Equal(got, want) {
+			t.Errorf("scan() with %q = %q, want %q", config, got, want)
+		}
+	}
 }
 
 // TestOthersHere checks that the pick offers the terminal applications of the configuration
@@ -307,10 +331,16 @@ func TestAppList(t *testing.T) {
 		}
 	}
 	check("by name", "ff", "kdrive", "kdrive2", "z.maps")
-	if strings.Contains(m.View().Content, "a.kdrive") {
-		t.Error("the app IDs show at first")
+	if view := m.View().Content; strings.Contains(view, "a.kdrive") || !strings.Contains(view, "0 selected · 0 removed") {
+		t.Errorf("the app IDs show at first, or the counts are wrong:\n%s", view)
 	}
-	press("space", "j", "space", "s") // ff is configured: not selectable; same name twice: one selected
+	if !m.(appList).selected["ff"] {
+		t.Error("an application of the configuration starts selected")
+	}
+	press("space", "j", "space", "s") // ff is configured: unticked, removed; same name twice: one selected
+	if view := m.View().Content; !strings.Contains(view, "✗") || !strings.Contains(view, "1 selected") || !strings.Contains(view, "1 removed") {
+		t.Errorf("the removal does not show:\n%s", view)
+	}
 	check("by kind", "kdrive", "ff", "kdrive2", "z.maps")
 	press("s")
 	check("by name again: the app IDs are hidden", "ff", "kdrive", "kdrive2", "z.maps")
@@ -333,13 +363,20 @@ func TestAppList(t *testing.T) {
 	check("sorted while filtered", "z.maps")
 	press("esc")
 	check("filter cleared, by kind", "kdrive", "ff", "kdrive2", "z.maps")
-	if l := press("enter"); l.cancelled || !l.closed || !l.selected["kdrive"] || l.selected["kdrive2"] || !l.selected["z.maps"] || l.selected["ff"] || l.selected["vpn"] {
-		t.Errorf("selected = %v, cancelled = %v, want kdrive and z.maps", l.selected, l.cancelled)
+	l := press("enter")
+	added, removed := l.changes()
+	if l.cancelled || !l.closed || !slices.Equal(names(added), []string{"kdrive", "z.maps"}) || !slices.Equal(removed, []string{"ff"}) {
+		t.Errorf("added = %q, removed = %q, cancelled = %v, want kdrive and z.maps, and ff removed", names(added), removed, l.cancelled)
 	}
 	m = newAppList(apps)
 	press("/")
 	m, _ = m.Update(tea.PasteMsg{Content: "Maps"})
 	check("pasted filter", "z.maps")
+	m = newAppList(apps)
+	press("ctrl+a", "ctrl+a") // all, then none: ff too
+	if _, removed := m.(appList).changes(); !slices.Equal(removed, []string{"ff"}) {
+		t.Errorf("ctrl+a twice: removed = %q, want ff", removed)
+	}
 	m = newAppList(apps)
 	if l := press("esc"); !l.cancelled {
 		t.Error("esc without a filter must cancel")
@@ -355,6 +392,8 @@ func keyPress(k string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyEscape}
 	case "space":
 		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+	case "ctrl+a":
+		return tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl}
 	}
 	return tea.KeyPressMsg{Code: []rune(k)[0], Text: k}
 }
@@ -502,7 +541,7 @@ func TestSaveApps(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-		err := saveApps(link, apps, Options{Out: &bytes.Buffer{}})
+		err := saveScan(link, configEdit{apps: apps}, Options{Out: &bytes.Buffer{}})
 		if tt.after == "" {
 			if err == nil || !strings.Contains(err.Error(), "odd:\n  desktop: odd\n") || readFile(t, target) != tt.before {
 				t.Errorf("%s: error = %v, want one with the lines to add, and the file unchanged", name, err)
@@ -525,7 +564,7 @@ func TestSaveApps(t *testing.T) {
 		}
 	}
 	path := filepath.Join(home, "new", "config.yaml")
-	if err := saveApps(path, apps, Options{Out: &bytes.Buffer{}}); err != nil {
+	if err := saveScan(path, configEdit{apps: apps}, Options{Out: &bytes.Buffer{}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, path); !strings.HasPrefix(got, "# yaml-language-server: $schema=") {
@@ -573,7 +612,7 @@ func TestEscapedNames(t *testing.T) {
 	if err := app.check(); err != nil {
 		t.Fatal(err)
 	}
-	if err := saveApps(path, map[string]App{name: app}, Options{Out: &out}); err != nil {
+	if err := saveScan(path, configEdit{apps: map[string]App{name: app}}, Options{Out: &out}); err != nil {
 		t.Fatal(err)
 	}
 	if err := Check(Options{Out: &out}, false); err != nil {

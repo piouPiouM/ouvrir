@@ -14,7 +14,7 @@ func newInfoCmd() *cobra.Command {
 rules, and how applications of this machine run, for the apps.`,
 		Example: `  ouvrir info mime notes.md a.png   print the MIME type of each file
   ouvrir info app firefox           print the kind of an application
-  ouvrir info scan                  pick installed applications to add to apps`,
+  ouvrir info scan                  pick installed applications to add to apps, or remove`,
 		Args: usage(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -82,7 +82,7 @@ at a time, the complete entry follows on stderr.`,
 func newInfoScanCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "scan",
-		Short: "Pick installed applications to add to the configuration",
+		Short: "Pick installed applications to add to the configuration, or to remove",
 		Long: `List the installed applications that open files, and add those you select at the
 end of the apps of the configuration. Their key is the last part of their app
 ID, Maps for org.gnome.Maps, or the full ID when that key is taken. Parts such
@@ -97,8 +97,12 @@ menus show, then the AppImages next to those of the entries, on PATH, in $HOME
 and in its visible folders, one level deep. For a terminal program without a
 desktop entry, see ouvrir info app.
 
-Those the configuration has already are checked and tagged "in config"; the scan
-removes none. An application whose desktop entry takes no file is left out, until
+Those the configuration has already are checked and tagged "in config". Untick
+one to remove it: from apps, from the with lists of the rules, and the rules left
+without any go too. The list counts them, and asks before removing, unless
+removeWithoutConfirmation is true under settings.scan in the configuration: No
+keeps them, and still adds those selected; esc cancels both. An
+application of the configuration that the scan does not find stays. An application whose desktop entry takes no file is left out, until
 you press a: launched with a file, it would open without it.
 
 Keys:
@@ -109,7 +113,7 @@ Keys:
   s            sort by the next column shown
   i            show or hide the app IDs
   a            show or hide the applications that take no file
-  enter        add the selection
+  enter        add the selection, remove those unticked
   esc          clear the filter, or cancel
   ctrl+c       cancel: nothing is written, exit status 130`,
 		Args:              usage(cobra.NoArgs),
