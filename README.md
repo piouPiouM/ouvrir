@@ -157,7 +157,7 @@ terminal for every terminal application. `--terminal here` or `--terminal new` f
 either.
 
 `ouvrir --app` opens the files with one application of the [configuration](#applications),
-by name or alias, case ignored, whatever their type:
+by name, case ignored, whatever their type:
 
 ```sh
 ouvrir --app gimp photo.jpg
@@ -166,8 +166,8 @@ ouvrir --app gimp photo.jpg
 `ouvrir` opens files, not URLs.
 
 > [!TIP]
-> To open a file named like a command (`check`, `completion`, `help`, `info`, `init`, `pick`,
-> `schema`), give its path, `ouvrir ./check`, or put it after `--`: `ouvrir -- check`.
+> To open a file named like a command (`check`, `completion`, `help`, `info`, `init`, `migrate`,
+> `pick`, `schema`), give its path, `ouvrir ./check`, or put it after `--`: `ouvrir -- check`.
 
 ### Picker
 
@@ -218,14 +218,18 @@ terminal can open. Add `--terminal here` when the tool runs `ouvrir --app` in a 
 ## Configuration
 
 The configuration is `~/.config/ouvrir/config.yaml` (or
-`$XDG_CONFIG_HOME/ouvrir/config.yaml`). It has three parts:
+`$XDG_CONFIG_HOME/ouvrir/config.yaml`). It has a version and three parts:
 
+- `version`: the version of the format, `2`. Required: see
+  [From an older version](#from-an-older-version).
 - `apps`: the applications, and how each one runs. See [Applications](#applications).
 - `rules`: which applications open which files, the default first. See [Rules](#rules).
 - `settings`: how the commands work, by command, all optional. See [Settings](#settings).
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/pioupioum/ouvrir/main/config.schema.json
+
+version: 2
 
 apps:
   nvim: nvim                                   # a string is a terminal command
@@ -273,7 +277,7 @@ settings:
 Editors that run `yaml-language-server` (Neovim with `yamlls`, VS Code with the YAML
 extension) complete and check the configuration from its JSON schema, named on its first
 line. `ouvrir schema` prints the schema completed for this machine: `match` offers the MIME
-types and file extensions of the shared MIME database, and `with` the names and aliases of
+types and file extensions of the shared MIME database, and `with` the names of
 the applications of the configuration, each with its kind. Any other value stays valid.
 
 A configuration that `ouvrir` writes (`init`, `info scan`) points to `config.schema.json`
@@ -304,17 +308,27 @@ Each application under `apps` has one kind:
 > AppImage). `gio mime TYPE` lists the desktop IDs for a type. Keep it for GUI
 > applications: a `Terminal=true` entry opens a new terminal.
 
+The key of an application is its name, short, for the rules and `--app`:
+
+```yaml
+apps:
+  loupe:
+    title: Image Viewer
+    desktop: org.gnome.Loupe
+```
+
 Each application also takes these options:
 
 | Option  | What it does                                                                                                            | Example                            |
 | ------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `title` | The full name, as the menus show it, for the list of `ouvrir pick`.                                                     | `title: Image Viewer`              |
 | `args`  | Arguments placed before the files. Not for `shell` and `desktop`: their command carries its own.                        | `args: [--no-sandbox]`             |
 | `env`   | Environment variables for the application.                                                                              | `env: { DESKTOPINTEGRATION: "1" }` |
 | `each`  | One run per file, for an application that opens a single file at a time. `desktop` ignores it: its `Exec` line decides. | `{ cmd: jless, each: true }`       |
-| `alias` | A shorter name to use in [rules](#rules). It must not name another application.                                         | `alias: loupe`                     |
+| `alias` | Deprecated, still read: make it the key, and the full name the `title`.                                                 | `alias: loupe`                     |
 
-Names and aliases ignore case, in `with` lists and with `--app`: `GIMP` and `gimp` are the
-same application, and two applications cannot differ by case only.
+Names ignore case, in `with` lists and with `--app`: `GIMP` and `gimp` are the
+same application.
 
 ### Rules
 
@@ -382,8 +396,7 @@ scan does not list, such as terminal programs, stay.
 ### From the system defaults
 
 `ouvrir init` writes the configuration from the default applications of the system, the
-ones your file manager uses. Each application gets its name in the menus, and a short
-`alias` when that name is more than one word, such as `loupe` for Image Viewer.
+ones your file manager uses.
 
 ```sh
 ouvrir init -n | less        # preview the configuration
@@ -395,6 +408,26 @@ ouvrir init -o ouvrir.yaml   # save the preview to ouvrir.yaml; the configuratio
 `init` replaces the configuration, hand-written applications included, and does not
 merge: the current file is kept as `config.yaml.<date>.bak`. `-o` asks only to replace a
 file, kept as a dated `.bak` too. Without a terminal, `init` needs `--yes`.
+
+### From an older version
+
+`ouvrir migrate` updates the configuration to the current format, from any older version at
+once: the `version` key tells which one, and a file without it is from `ouvrir` 1.1. It
+changes only what is outdated: your comments stay.
+`check`, `info` and `pick` say when there is something to update.
+
+```sh
+ouvrir migrate -n | less   # preview the configuration
+ouvrir migrate             # update it, after a confirmation
+ouvrir migrate --yes       # update it without asking, as in a script
+```
+
+The previous file is kept as `config.yaml.<date>.bak`: an older `ouvrir` may not read the
+new one.
+
+| Version | What changes                                                                                                                                                                                                                                                                                     |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1 to 2  | The `alias` of each application becomes its key, and its old name its `title`. Without an alias, the key is the name in lowercase, or the last part of the app ID when the name is several words. A first line that names the schema of release 1.0 or 1.1 names `./config.schema.json` instead. |
 
 ### Shell tokens
 
@@ -596,7 +629,7 @@ opens nothing.
 
 Each tool is optional. For each row, `ouvrir` uses the first tool it finds. When it finds
 none, the applications that need one are not offered: `ouvrir check` marks them ✗, and
-`ouvrir check -v` says why.
+`ouvrir check -v` says why. Set `NO_COLOR` to turn the colors off.
 
 | For                                        | Tools, first found wins                                                                                                             |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |

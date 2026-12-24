@@ -15,8 +15,9 @@ rules, and how applications of this machine run, for the apps.`,
 		Example: `  ouvrir info mime notes.md a.png   print the MIME type of each file
   ouvrir info app firefox           print the kind of an application
   ouvrir info scan                  pick installed applications to add to apps, or remove`,
-		Args: usage(cobra.NoArgs),
-		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+		Args:              usage(cobra.NoArgs),
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error { return ouvrir.WarnDeprecated(options(cmd, false)) },
+		RunE:              func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(newInfoMimeCmd(), newInfoAppCmd(), newInfoScanCmd())
 	return cmd
@@ -24,11 +25,9 @@ rules, and how applications of this machine run, for the apps.`,
 
 func newInfoMimeCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "mime FILE...",
-		Short: "Print the MIME type of files, as the rules match it",
-		Long: `Print the MIME type of each file, as the rules match it: FILE: TYPE. It comes
-from the first tool found of gio, xdg-mime and file. A missing file is reported,
-and the exit status is then 1.`,
+		Use:     "mime FILE...",
+		Short:   "Print the MIME type of files, as the rules match it",
+		Long:    `Print the MIME type of each file, to use in the rules of your configuration.`,
 		Example: `  ouvrir info mime notes.md a.png`,
 		Args:    usage(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -44,22 +43,8 @@ func newInfoAppCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "app NAME",
 		Short: "Print the kind of applications, to copy into the configuration",
-		Long: `Print the kind and value of the applications of this machine whose name or
-application ID contains NAME, case ignored, to copy under apps. Several results
-carry their name in a comment, those called NAME first.
-
-The applications are the desktop entries, then the AppImage files, and the
-program NAME on PATH when nothing else is called so. A desktop entry gives
-appimage, flatpak, or cmd for a terminal application, else desktop. One hidden
-from the menus needs its full name.
-
-With --exact, the first that is called NAME wins:
-  1. a desktop entry: its ID, the last part of its ID, or its name in the menus
-  2. a program on PATH: cmd, in its short form, NAME: NAME
-  3. an AppImage file, with or without a version after NAME
-
-When a desktop entry adds arguments or environment variables, or opens one file
-at a time, the complete entry follows on stderr.`,
+		Long: `Print how to write an application in your configuration, ready to copy under
+apps. NAME is all or part of its name or app ID, case ignored.`,
 		Example: `  ouvrir info app nvim            nvim: nvim
   ouvrir info app firefox         desktop: org.mozilla.firefox
   ouvrir info app proton          every application with proton in its name
@@ -83,27 +68,10 @@ func newInfoScanCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "scan",
 		Short: "Pick installed applications to add to the configuration, or to remove",
-		Long: `List the installed applications that open files, and add those you select at the
-end of the apps of the configuration. Their key is the last part of their app
-ID, Maps for org.gnome.Maps, or the full ID when that key is taken. Parts such
-as gnome, gtk, app or default are skipped: proton.vpn.app.gtk gives vpn.
+		Long: `Choose which installed applications your configuration has: tick one to add it,
+untick one to remove it. The previous file is kept as config.yaml.<date>.bak.
 
-The rest of the file stays as it is, and the previous version is kept as
-config.yaml.<date>.bak. Then name the applications in a rule: one without a rule
-opens nothing.
-
-The applications are the desktop entries of the XDG data directories that the
-menus show, then the AppImages next to those of the entries, on PATH, in $HOME
-and in its visible folders, one level deep. For a terminal program without a
-desktop entry, see ouvrir info app.
-
-Those the configuration has already are checked and tagged "in config". Untick
-one to remove it: from apps, from the with lists of the rules, and the rules left
-without any go too. The list counts them, and asks before removing, unless
-removeWithoutConfirmation is true under settings.scan in the configuration: No
-keeps them, and still adds those selected; esc cancels both. An
-application of the configuration that the scan does not find stays. An application whose desktop entry takes no file is left out, until
-you press a: launched with a file, it would open without it.
+An application you add opens nothing until a rule names it.
 
 Keys:
   up, down     move
@@ -115,7 +83,7 @@ Keys:
   a            show or hide the applications that take no file
   enter        add the selection, remove those unticked
   esc          clear the filter, or cancel
-  ctrl+c       cancel: nothing is written, exit status 130`,
+  ctrl+c       cancel: nothing is written`,
 		Args:              usage(cobra.NoArgs),
 		ValidArgsFunction: cobra.NoFileCompletions,
 		RunE: func(cmd *cobra.Command, _ []string) error {

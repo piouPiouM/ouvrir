@@ -3,6 +3,8 @@
 # Copy to ~/.config/ouvrir/config.yaml, or write one from the system defaults with
 # ouvrir init.
 
+version: 2 # of the format of this file
+
 # How the commands work, by command: every setting is optional.
 settings:
   pick:
@@ -29,7 +31,8 @@ apps:
     env: { DESKTOPINTEGRATION: "1" }
 
   # Or reuse the .desktop entry, as a file manager does: `gio mime TYPE` lists the IDs.
-  papers: { desktop: org.gnome.Papers }
+  # title is the name that ouvrir pick shows; rules use the key.
+  papers: { title: Document Viewer, desktop: org.gnome.Papers }
 
 rules:
   - match:

@@ -294,15 +294,19 @@ func TestKeyed(t *testing.T) {
 		got[key] = a.Desktop + a.AppImage
 	}
 	want := map[string]string{
-		"org.gnome.Maps":     "org.gnome.Maps", // maps is in the configuration, and names ignore case
-		"Boxes":              "org.gnome.Boxes",
-		"org.gnome.Epiphany": "org.gnome.Epiphany", // epiphany is an alias in the configuration
-		"org.gnome.Files":    "org.gnome.Files",    // two new Files
-		"org.kde.Files":      "org.kde.Files",
+		"org.gnome.maps":     "org.gnome.Maps", // maps is in the configuration, and names ignore case
+		"boxes":              "org.gnome.Boxes",
+		"org.gnome.epiphany": "org.gnome.Epiphany", // epiphany is an alias in the configuration
+		"org.gnome.files":    "org.gnome.Files",    // two new Files
+		"org.kde.files":      "org.kde.Files",
 		"org.example.vim":    "org.example.vim",
 		"vim":                "vim",
 		"plain":              "plain",
-		"Krita-5.2":          "~/Krita-5.2.AppImage",
+		"krita-5.2":          "~/Krita-5.2.AppImage",
+	}
+	mine := foundApp{id: "~/My App.AppImage", name: "My App", title: "My App", App: App{AppImage: "~/My App.AppImage"}}
+	if got := c.keyed([]foundApp{mine}); got["my-app"].Title != "My App" {
+		t.Errorf("keyed() = %v, want my-app, with its title", got)
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("keyed() = %v, want %v", got, want)

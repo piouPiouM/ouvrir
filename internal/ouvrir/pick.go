@@ -1,6 +1,7 @@
 package ouvrir
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"image/color"
@@ -21,7 +22,7 @@ func (c *Config) pick(g *group) (choice, error) {
 	rows := make([]foundApp, len(g.names))
 	for i, n := range g.names {
 		a := c.Apps[n]
-		rows[i] = foundApp{App: a, name: n, title: n, configured: true}
+		rows[i] = foundApp{App: a, name: n, title: cmp.Or(a.Title, n), configured: true}
 		if a.kind == "desktop" || a.kind == "flatpak" {
 			rows[i].id = a.value
 		}

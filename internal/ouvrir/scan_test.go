@@ -32,8 +32,8 @@ rules:
 	if got := string(g.data); !strings.HasSuffix(got, want) {
 		t.Errorf("got\n%s\nwant it to end with%s", got, want)
 	}
-	if _, after, _ := strings.Cut(string(g.data), "\n\n"); !strings.HasPrefix(after, defaultSettings) {
-		t.Errorf("got\n%s\nwant the settings first", g.data)
+	if _, after, _ := strings.Cut(string(g.data), "\n\n"); !strings.HasPrefix(after, "version: 2\n\n"+defaultSettings) {
+		t.Errorf("got\n%s\nwant the version, then the settings first", g.data)
 	}
 	if got := mustParse(t, string(g.data)).Rules[0].Match; !slices.Equal(got, long) {
 		t.Errorf("match = %q, want %q", got, long)
@@ -49,33 +49,34 @@ func TestGenerateConfigNames(t *testing.T) {
 		"image/png":  {"org.gnome.Loupe", "gone"},
 		"text/plain": {"org.a.Edit", "org.b.Edit", "org.gnome.Loupe"},
 		"text/html":  {"vivaldi-stable", "foot"},
-		// Names ignore case: two titles that differ by case only get their ID too.
+		// Short IDs that differ by case only: the full ones.
 		"text/markdown": {"org.c.Notes", "org.d.notes"},
 	}, func(id string) string { return titles[id] })
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A one-word title needs no alias: names ignore case.
 	const want = `apps:
-  Image Viewer:
-    desktop: org.gnome.Loupe
-    alias: loupe
-  Notes (org.c.Notes):
-    desktop: org.c.Notes
-    alias: org.c.notes
-  Text Editor (org.a.Edit):
-    desktop: org.a.Edit
-    alias: org.a.edit
-  Text Editor (org.b.Edit):
-    desktop: org.b.Edit
-    alias: org.b.edit
-  Vivaldi:
-    desktop: vivaldi-stable
   foot:
+    title: foot
     desktop: foot
-  notes (org.d.notes):
+  loupe:
+    title: Image Viewer
+    desktop: org.gnome.Loupe
+  org.a.edit:
+    title: Text Editor
+    desktop: org.a.Edit
+  org.b.edit:
+    title: Text Editor
+    desktop: org.b.Edit
+  org.c.notes:
+    title: Notes
+    desktop: org.c.Notes
+  org.d.notes:
+    title: notes
     desktop: org.d.notes
-    alias: org.d.notes
+  vivaldi-stable:
+    title: Vivaldi
+    desktop: vivaldi-stable
 rules:
   - match:
       - image/png
@@ -84,7 +85,7 @@ rules:
   - match:
       - text/html
     with:
-      - Vivaldi
+      - vivaldi-stable
       - foot
   - match:
       - text/markdown
@@ -100,16 +101,6 @@ rules:
 `
 	if got := string(g.data); !strings.HasSuffix(got, want) {
 		t.Errorf("got\n%s\nwant it to end with\n%s", got, want)
-	}
-}
-
-func TestOneWord(t *testing.T) {
-	for title, want := range map[string]bool{
-		"Vivaldi": true, "Éditeur": true, "Image Viewer": false, "ドキュメントビューアー": false, "文档查看器": false, "": false,
-	} {
-		if got := oneWord(title); got != want {
-			t.Errorf("oneWord(%q) = %v, want %v", title, got, want)
-		}
 	}
 }
 

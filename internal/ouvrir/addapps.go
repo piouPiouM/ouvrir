@@ -16,9 +16,9 @@ import (
 )
 
 // MarshalYAML writes a as people do: a plain string for a terminal command, else the keys
-// in use, the kind first.
+// in use, the title then the kind first.
 func (a App) MarshalYAML() (any, error) {
-	if a.kind == "cmd" && len(a.Args) == 0 && len(a.Env) == 0 && !a.Each && a.Alias == "" {
+	if a.kind == "cmd" && len(a.Args) == 0 && len(a.Env) == 0 && !a.Each && a.Alias == "" && a.Title == "" {
 		return a.value, nil
 	}
 	n := &yaml.Node{}
@@ -35,6 +35,13 @@ func (a App) MarshalYAML() (any, error) {
 	}
 	last := len(n.Content) - 2 // the inline map comes last: people write the kind first
 	n.Content = slices.Concat(n.Content[last:], n.Content[:last])
+	if a.Title != "" {
+		title := &yaml.Node{}
+		if err := title.Encode(map[string]string{"title": a.Title}); err != nil {
+			return nil, err
+		}
+		n.Content = slices.Concat(title.Content, n.Content)
+	}
 	return n, nil
 }
 
@@ -57,7 +64,7 @@ type configEdit struct {
 func editFile(path string, e configEdit) (string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		data = []byte(modeline() + "\n")
+		data = fmt.Appendf(nil, "%s\nversion: %d\n\n", modeline(), currentVersion())
 	} else if err != nil {
 		return "", err
 	}

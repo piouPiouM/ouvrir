@@ -136,19 +136,16 @@ rules:
 
 func TestConfigErrors(t *testing.T) {
 	tests := map[string]string{
-		"unknown top-level key":            "app: {}",
-		"unknown app key":                  "apps: { x: { cmd: a, each: true, eatch: true } }",
-		"two kinds":                        "apps: { x: { cmd: a, gui: b } }",
-		"no kind":                          "apps: { x: { each: true } }",
-		"args of desktop":                  "apps: { x: { desktop: a, args: [b] } }",
-		"unknown app in a rule":            "rules: [{ match: [.md], with: [nvim] }]",
-		"same alias twice":                 "apps: { x: { cmd: a, alias: z }, y: { cmd: b, alias: z } }",
-		"alias of another app":             "apps: { x: { cmd: a, alias: y }, y: b }",
-		"names that differ by case only":   "apps: { nvim: nvim, NVim: nvim }",
-		"alias of another app, case aside": "apps: { x: { cmd: a, alias: Y }, y: b }",
-		"same alias twice, case aside":     "apps: { x: { cmd: a, alias: z }, y: { cmd: b, alias: Z } }",
-		"rule without with":                "apps: { nvim: nvim }\nrules: [{ match: [.md] }]",
-		"unknown rule key":                 "apps: { nvim: nvim }\nrules: [{ match: [.md], with: [nvim], wiht: [nvim] }]",
+		"unknown top-level key": "app: {}",
+		"unknown app key":       "apps: { x: { cmd: a, each: true, eatch: true } }",
+		"two kinds":             "apps: { x: { cmd: a, gui: b } }",
+		"no kind":               "apps: { x: { each: true } }",
+		"args of desktop":       "apps: { x: { desktop: a, args: [b] } }",
+		"unknown app in a rule": "rules: [{ match: [.md], with: [nvim] }]",
+		"same alias twice":      "apps: { x: { cmd: a, alias: z }, y: { cmd: b, alias: z } }",
+		"alias of another app":  "apps: { x: { cmd: a, alias: y }, y: b }",
+		"rule without with":     "apps: { nvim: nvim }\nrules: [{ match: [.md] }]",
+		"unknown rule key":      "apps: { nvim: nvim }\nrules: [{ match: [.md], with: [nvim], wiht: [nvim] }]",
 	}
 	for name, yaml := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -156,6 +153,26 @@ func TestConfigErrors(t *testing.T) {
 				t.Error("parseConfig() succeeded, want an error")
 			}
 		})
+	}
+}
+
+// TestConfigCase checks that names that differ by case only, which ouvrir 1.1 told apart,
+// still load, each with its own spelling.
+func TestConfigCase(t *testing.T) {
+	c := mustParse(t, `
+apps:
+  Vim: vim
+  vim: nvim
+  x: { cmd: a, alias: Y }
+  y: b
+  z: { cmd: c, alias: W }
+rules: [{ match: [.md], with: [vim, Vim, Y, y, w] }]
+`)
+	if got, want := c.Rules[0].With, []string{"vim", "Vim", "x", "y", "z"}; !slices.Equal(got, want) {
+		t.Errorf("with = %q, want %q", got, want)
+	}
+	if n, _ := c.appNamed("VIM"); n != "vim" {
+		t.Errorf("appNamed(VIM) = %q, want vim", n)
 	}
 }
 
@@ -625,13 +642,13 @@ func TestPickAll(t *testing.T) {
 	for _, g := range picked {
 		got = append(got, g.names[0]+": "+strings.Join(g.files, " "))
 	}
-	if want := []string{"b: 1.md 3.md", "c: 2.png", "Loupe: 4.png 5.png 6.png", "editor: 7.txt 8.txt"}; !slices.Equal(got, want) {
+	if want := []string{"b: 1.md 3.md", "c: 2.png", "loupe: 4.png 5.png 6.png", "editor: 7.txt 8.txt"}; !slices.Equal(got, want) {
 		t.Errorf("pickAll() = %q, want %q", got, want)
 	}
-	// Each once, in a new rule for its type: Loupe first, editor after xdg-open.
-	if len(e.apps) != 2 || e.apps["Loupe"].Desktop != "org.gnome.Loupe" || e.apps["editor"].Desktop != "editor" || len(e.rules) != 0 ||
-		len(e.added[1]) != 2 || !slices.Equal(e.added[1][0].With, []string{"Loupe"}) || !slices.Equal(e.added[1][1].With, []string{"xdg-open", "editor"}) ||
-		!slices.Equal(e.defaults, []string{"Loupe"}) {
+	// Each once, in a new rule for its type: loupe first, editor after xdg-open.
+	if len(e.apps) != 2 || e.apps["loupe"].Desktop != "org.gnome.Loupe" || e.apps["loupe"].Title != "Image Viewer" || e.apps["editor"].Desktop != "editor" || len(e.rules) != 0 ||
+		len(e.added[1]) != 2 || !slices.Equal(e.added[1][0].With, []string{"loupe"}) || !slices.Equal(e.added[1][1].With, []string{"xdg-open", "editor"}) ||
+		!slices.Equal(e.defaults, []string{"loupe"}) {
 		t.Errorf("pickAll() changes %+v", e)
 	}
 	// Enter alone changes nothing to save.
@@ -945,8 +962,8 @@ func TestInit(t *testing.T) {
 		t.Errorf("modeline = %.80q, want the schema next to it", got)
 	}
 	// The schema next to it completes the applications of the configuration.
-	if got := readFile(t, filepath.Join(cfg, "ouvrir", "config.schema.json")); !strings.Contains(got, `"const": "Éditeur"`) {
-		t.Errorf("config.schema.json does not offer Éditeur:\n%.300s", got)
+	if got := readFile(t, filepath.Join(cfg, "ouvrir", "config.schema.json")); !strings.Contains(got, `"const": "editor"`) || !strings.Contains(readFile(t, path), "  editor:\n    title: Éditeur\n") {
+		t.Errorf("config.schema.json does not offer editor, titled Éditeur:\n%.300s", got)
 	}
 	c, err := loadConfig(path)
 	if err != nil {
@@ -954,8 +971,8 @@ func TestInit(t *testing.T) {
 	}
 	all := func(string) bool { return true }
 	for _, tt := range []struct{ mime, base, want string }{
-		{"text/markdown", "a.md", "Éditeur viewer xdg-open"},
-		{"application/pdf", "a.pdf", "viewer Éditeur xdg-open"},
+		{"text/markdown", "a.md", "editor viewer xdg-open"},
+		{"application/pdf", "a.pdf", "viewer editor xdg-open"},
 		{"x-scheme-handler/http", "", "xdg-open"},
 	} {
 		if got := strings.Join(c.candidates(tt.mime, tt.base, all), " "); got != tt.want {
@@ -1306,5 +1323,17 @@ rules:
 	_, err = editConfig([]byte("apps: { \"a\\eb\": a }\n"), configEdit{removed: []string{"a\x1bb"}})
 	if err == nil || strings.Contains(err.Error(), "\x1b") {
 		t.Errorf("editConfig() = %q, want the escape sequence of the name quoted", err)
+	}
+}
+
+func TestDryRunTitle(t *testing.T) {
+	c := mustParse(t, "apps:\n  loupe: { title: Image Viewer, gui: loupe }\n  vim: vim\n")
+	for name, want := range map[string]string{"loupe": "Image Viewer: loupe /a.png &\n", "vim": "vim: vim /a.png\n"} {
+		c.here = true
+		var out strings.Builder
+		launches := c.launchesAtOnce([]*group{{names: []string{name}, files: []string{"/a.png"}}}, false)
+		if err := runAll(launches, Options{DryRun: true, Out: &out}); err != nil || out.String() != want {
+			t.Errorf("dry run of %s = %q, %v, want %q", name, out.String(), err, want)
+		}
 	}
 }
