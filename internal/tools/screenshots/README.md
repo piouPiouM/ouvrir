@@ -1,6 +1,6 @@
 # tools/screenshots
 
-Takes the screenshots of `assets/screenshots/`: `make screenshots`, about one minute, and
+Takes the screenshots of `docs/screenshots/`: `make screenshots`, about one minute, and
 more the first time, to build a container image from the `Containerfile`.
 
 It builds `ouvrir` from the working tree and runs it in a container, on a fake English
@@ -16,10 +16,11 @@ When a feature adds or changes something on screen:
    before it, such as `CONFIG=none`, change the machine: see the top of `fixtures/scene`.
 3. Before each `Screenshot`, `Wait+Screen` for a text that only the output has, not the
    command. The scene fails when it does not come.
-4. Name the image `out/ouvrir-<name>.png`: it becomes `assets/screenshots/ouvrir-<name>.webp`.
+4. Name the image `out/ouvrir-<name>.png`: it becomes `docs/screenshots/ouvrir-<name>.webp`.
 5. Run `make screenshots`, and look at the images git reports as changed.
+6. Show a new image in [`docs/TOUR.md`](../../../docs/TOUR.md).
 
-A removed scene leaves its image: delete it too.
+A removed scene leaves its image: delete it too, and its place in the tour.
 
 ## The fake machine
 

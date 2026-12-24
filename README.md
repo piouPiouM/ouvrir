@@ -33,27 +33,9 @@ ouvrir --version               # the release, or a pseudo-version for a developm
 
 `ouvrir pick` lists the applications of a type, the default one first:
 
-![The picker: five applications that open image.png, the first one highlighted, the last one tagged "not in config"](./assets/screenshots/ouvrir-pick.webp)
+![The picker: five applications that open image.png, the first one highlighted, the last one tagged "not in config"](./docs/screenshots/ouvrir-pick.webp)
 
-`ouvrir init` writes the configuration from the system defaults:
-
-![The confirmation of init, with the number of file types and applications to write](./assets/screenshots/ouvrir-init.webp)
-
-`ouvrir check` shows whether each application of the configuration is installed:
-
-![The output of check: one line per application, with its state, name, kind and ID](./assets/screenshots/ouvrir-check.webp)
-
-`ouvrir info scan` adds installed applications to the configuration, or removes them:
-
-![The list of installed applications, with their names and kinds, some tagged "in config"](./assets/screenshots/ouvrir-info-scan.webp)
-
-Press `i` to show the application IDs:
-
-![The same list, with a column of application IDs](./assets/screenshots/ouvrir-info-scan-app-id.webp)
-
-Press `a` to also list the applications that take no file:
-
-![The list of all the applications, some marked "takes no file"](./assets/screenshots/ouvrir-info-scan-all.webp)
+📸 [The tour shows every command in screenshots.](docs/TOUR.md)
 
 ## Installation
 
@@ -666,7 +648,7 @@ make lint
 make build       # bin/ouvrir
 make build-upx   # bin/ouvrir as in the releases, compressed: needs upx
 make hooks       # format and lint checks before each commit that changes Go code
-make screenshots # takes every image of assets/screenshots/ again
+make screenshots # takes every image of docs/screenshots/ again
 ```
 
 A change to what `ouvrir` shows comes with its screenshots: see

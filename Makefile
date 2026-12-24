@@ -45,7 +45,7 @@ logo: fonts
 	$(GO) run ./internal/tools/genlogo -svg assets/ouvrir-logo.svg -fonts internal/tools/genlogo/fonts -size 400 -out assets/ouvrir-logo-light.webp
 	$(GO) run ./internal/tools/genlogo -svg assets/ouvrir-logo.svg -fonts internal/tools/genlogo/fonts -size 400 -dark-mode -out assets/ouvrir-logo-dark.webp
 
-## screenshots: Take the screenshots of every scene into assets/screenshots/
+## screenshots: Take the screenshots of every scene into docs/screenshots/
 screenshots:
 	internal/tools/screenshots/run.sh
 

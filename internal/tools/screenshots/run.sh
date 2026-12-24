@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Takes the screenshots of every scene into assets/screenshots/, in a container that holds
+# Takes the screenshots of every scene into docs/screenshots/, in a container that holds
 # a fake machine. See README.md.
 set -euo pipefail
 
@@ -36,5 +36,5 @@ for name in $shots; do
 	[[ -s $work/out/$name.png ]] || die "$name: no screenshot"
 done
 "$engine" run --rm --security-opt label=disable -v "$work:/work" --entrypoint ./to-webp.sh "$image"
-cp "$work"/out/*.webp "$root/assets/screenshots/"
-echo "$(wc -w <<<"$shots") screenshots in assets/screenshots/"
+cp "$work"/out/*.webp "$root/docs/screenshots/"
+echo "$(wc -w <<<"$shots") screenshots in docs/screenshots/"
