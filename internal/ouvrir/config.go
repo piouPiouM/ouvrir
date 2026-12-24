@@ -2,6 +2,7 @@ package ouvrir
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/samber/lo"
+	"github.com/samber/mo"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -75,33 +78,39 @@ type App struct {
 
 // UnmarshalYAML reads a plain string as a terminal command, and rejects unknown keys:
 // the decoder's KnownFields does not reach custom unmarshalers.
-func (a *App) UnmarshalYAML(n *yaml.Node) error {
-	if n.Kind == yaml.ScalarNode {
-		a.Cmd = n.Value
+func (a *App) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		a.Cmd = node.Value
 		return nil
 	}
-	if n.Kind == yaml.MappingNode {
-		keys := yamlKeys(App{})
-		for i := 0; i < len(n.Content); i += 2 {
-			if k := n.Content[i]; !slices.Contains(keys, k.Value) {
-				return fmt.Errorf("line %d: unknown key %q, expected one of %s", k.Line, k.Value, strings.Join(keys, ", "))
-			}
-		}
+	if err := checkAppKeys(node); err != nil {
+		return err
 	}
 	type plain App // without the UnmarshalYAML method
-	return n.Decode((*plain)(a))
+	return node.Decode((*plain)(a))
 }
 
-// yamlKeys returns the YAML keys of the struct v.
-func yamlKeys(v any) []string {
-	var keys []string
-	t := reflect.TypeOf(v)
-	for i := range t.NumField() {
-		if tag := t.Field(i).Tag.Get("yaml"); tag != "" {
-			keys = append(keys, strings.Split(tag, ",")[0])
-		}
+// checkAppKeys fails when the application node has a key that App does not.
+func checkAppKeys(node *yaml.Node) error {
+	if node.Kind != yaml.MappingNode {
+		return nil
 	}
-	return keys
+	known := yamlKeys(App{})
+	entry, found := lo.Find(yamlEntries(node), func(entry yamlEntry) bool { return !slices.Contains(known, entry.key.Value) })
+	if found {
+		return fmt.Errorf("line %d: unknown key %q, expected one of %s", entry.key.Line, entry.key.Value, strings.Join(known, ", "))
+	}
+	return nil
+}
+
+// yamlKeys returns the YAML keys of the struct value.
+func yamlKeys(value any) []string {
+	structure := reflect.TypeOf(value)
+	tags := lo.Times(structure.NumField(), func(index int) string { return structure.Field(index).Tag.Get("yaml") })
+	return lo.FilterMap(tags, func(tag string, _ int) (string, bool) {
+		key, _, _ := strings.Cut(tag, ",")
+		return key, tag != ""
+	})
 }
 
 // ConfigPath returns the path of the configuration file. It fails rather than return a
@@ -125,14 +134,14 @@ func loadConfig(path string) (*Config, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	c, err := parseConfig(bytes.NewReader(data))
+	config, err := parseConfig(bytes.NewReader(data))
 	if err != nil && migrates(data) {
 		return nil, fmt.Errorf("%s: %w: it is in the format of an older version, run ouvrir migrate to update it", path, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return c, nil
+	return config, nil
 }
 
 // parseConfig decodes and checks a configuration, then adds xdg-open as the last
@@ -142,59 +151,80 @@ func parseConfig(r io.Reader) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return mo.TupleToResult(decodeConfig(data)).
+		Map(tap((*Config).checkApps)).
+		Map(tap((*Config).indexNames)).
+		Map(tap((*Config).checkRules)).
+		Get()
+}
+
+// decodeConfig reads the configuration data, without checking its applications and rules.
+func decodeConfig(data []byte) (*Config, error) {
 	// First: a later format may have keys that this ouvrir does not know.
 	if err := checkVersion(data); err != nil {
 		return nil, err
 	}
-	c := &Config{cache: map[string]bool{}}
-	d := yaml.NewDecoder(bytes.NewReader(data))
-	d.KnownFields(true)
-	if err := d.Decode(c); err != nil && !errors.Is(err, io.EOF) {
+	config := &Config{cache: map[string]bool{}}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(config); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	if c.Apps == nil {
-		c.Apps = map[string]App{}
+	if config.Apps == nil {
+		config.Apps = map[string]App{}
 	}
-	for name, a := range c.Apps {
-		if err := a.check(); err != nil {
-			return nil, fmt.Errorf("apps.%s: %w", name, err)
+	return config, nil
+}
+
+// checkApps sets the kind of the applications of c, and adds xdg-open if it is not there.
+func (c *Config) checkApps() error {
+	for name, app := range c.Apps {
+		if err := app.check(); err != nil {
+			return fmt.Errorf("apps.%s: %w", name, err)
 		}
-		c.Apps[name] = a
+		c.Apps[name] = app
 	}
-	if !slices.ContainsFunc(slices.Collect(maps.Keys(c.Apps)), func(n string) bool { return strings.EqualFold(n, "xdg-open") }) {
+	if !lo.SomeBy(slices.Collect(maps.Keys(c.Apps)), isXDGOpen) {
 		// Without xdg-utils, the opener of GLib or KDE, which reads one file per run. Not
 		// kioclient exec nor exo-open: they run the executable or the launcher they open.
 		run, _ := firstFound([]string{"xdg-open"}, []string{"gio", "open"}, []string{"kde-open"}, []string{"kde-open5"})
-		cmd := strings.Join(run, " ")
-		c.Apps["xdg-open"], c.implicit = App{GUI: cmd, Each: true, kind: "gui", value: cmd}, true
+		command := strings.Join(run, " ")
+		c.Apps["xdg-open"], c.implicit = App{GUI: command, Each: true, kind: "gui", value: command}, true
 	}
-	if c.names, err = c.index(); err != nil {
-		return nil, err
-	}
-	for i, r := range c.Rules {
-		if len(r.Match) == 0 || len(r.With) == 0 {
-			return nil, fmt.Errorf("rule %d: needs match and with", i+1)
-		}
-		for j, name := range r.With {
-			key, ok := c.appNamed(name)
-			if !ok {
-				return nil, fmt.Errorf("rule %d: unknown app %q: define it under apps", i+1, name)
-			}
-			r.With[j] = key
-		}
-	}
-	xdgOpen, _ := c.appNamed("xdg-open")
-	c.Rules = append(c.Rules, Rule{Match: []string{"*"}, With: []string{xdgOpen}})
-	return c, nil
+	return nil
 }
 
-// index returns the names of the applications of c and their aliases: see nameIndex.
-func (c *Config) index() (map[string]string, error) {
-	aliases := map[string]string{}
-	for n, a := range c.Apps {
-		aliases[n] = a.Alias
+// isXDGOpen reports whether name is that of the last application of every file.
+func isXDGOpen(name string) bool { return strings.EqualFold(name, "xdg-open") }
+
+// checkRules gives the applications of the rules of c their name, whatever their spelling,
+// and adds the last rule, that of ouvrir.
+func (c *Config) checkRules() error {
+	for index, rule := range c.Rules {
+		if len(rule.Match) == 0 || len(rule.With) == 0 {
+			return fmt.Errorf("rule %d: needs match and with", index+1)
+		}
+		with, err := lo.MapErr(rule.With, func(spelling string, _ int) (string, error) {
+			name, ok := c.appNamed(spelling).Get()
+			if !ok {
+				return "", fmt.Errorf("rule %d: unknown app %q: define it under apps", index+1, spelling)
+			}
+			return name, nil
+		})
+		if err != nil {
+			return err
+		}
+		c.Rules[index].With = with
 	}
-	return nameIndex(aliases)
+	c.Rules = append(c.Rules, Rule{Match: []string{"*"}, With: []string{c.appNamed("xdg-open").OrEmpty()}})
+	return nil
+}
+
+// indexNames sets the names of c, from those of its applications and their aliases: see
+// nameIndex.
+func (c *Config) indexNames() (err error) {
+	c.names, err = nameIndex(lo.MapValues(c.Apps, func(app App, _ string) string { return app.Alias }))
+	return err
 }
 
 // nameIndex returns the application name of each name and alias, as written and in
@@ -202,20 +232,15 @@ func (c *Config) index() (map[string]string, error) {
 // as ouvrir 1.1 allowed, each keeps its own spelling. It fails when an alias is also the
 // name or the alias of another application.
 func nameIndex(aliases map[string]string) (map[string]string, error) {
-	names := map[string]string{}
 	keys := slices.Sorted(maps.Keys(aliases))
-	for _, n := range keys {
-		names[n] = n
-	}
-	for _, n := range keys {
-		alias := aliases[n]
-		if alias == "" {
-			continue
+	names := lo.SliceToMap(keys, func(name string) (string, string) { return name, name })
+	aliased := lo.Filter(keys, func(name string, _ int) bool { return aliases[name] != "" })
+	for _, name := range aliased {
+		alias := aliases[name]
+		if other, taken := names[alias]; taken && other != name {
+			return nil, fmt.Errorf("apps.%s: alias %q already names the app %q", name, alias, other)
 		}
-		if other, taken := names[alias]; taken && other != n {
-			return nil, fmt.Errorf("apps.%s: alias %q already names the app %q", n, alias, other)
-		}
-		names[alias] = n
+		names[alias] = name
 	}
 	for _, spelling := range slices.Sorted(maps.Keys(names)) {
 		if lower := strings.ToLower(spelling); names[lower] == "" {
@@ -226,16 +251,16 @@ func nameIndex(aliases map[string]string) (map[string]string, error) {
 }
 
 // named returns the application called name in names, of nameIndex, case aside.
-func named(names map[string]string, name string) (string, bool) {
-	if n, ok := names[name]; ok {
-		return n, true
+func named(names map[string]string, name string) mo.Option[string] {
+	if app, ok := names[name]; ok {
+		return mo.Some(app)
 	}
-	n, ok := names[strings.ToLower(name)]
-	return n, ok
+	app, ok := names[strings.ToLower(name)]
+	return mo.TupleToOption(app, ok)
 }
 
 // appNamed returns the name of the application called name, or with that alias, case aside.
-func (c *Config) appNamed(name string) (string, bool) { return named(c.names, name) }
+func (c *Config) appNamed(name string) mo.Option[string] { return named(c.names, name) }
 
 // clone returns a copy of c, for the picks, that adding applications to c leaves as it is.
 func (c *Config) clone() *Config {
@@ -248,84 +273,115 @@ func (a *App) check() error {
 		{"cmd", a.Cmd}, {"gui", a.GUI}, {"shell", a.Shell},
 		{"flatpak", a.Flatpak}, {"appimage", a.AppImage}, {"desktop", a.Desktop},
 	}
-	var set []string
-	for _, f := range fields {
-		if strings.TrimSpace(f[1]) != "" {
-			a.kind, a.value = f[0], strings.TrimSpace(f[1])
-			set = append(set, f[0])
-		}
-	}
-	switch {
-	case len(set) != 1:
+	set := lo.FilterMap(fields, func(field [2]string, _ int) ([2]string, bool) {
+		kind, value := field[0], strings.TrimSpace(field[1])
+		return [2]string{kind, value}, value != ""
+	})
+	if len(set) != 1 {
 		return errors.New("needs exactly one of cmd, gui, shell, flatpak, appimage, desktop")
-	case len(a.Args) > 0 && (a.kind == "shell" || a.kind == "desktop"):
+	}
+	a.kind, a.value = set[0][0], set[0][1]
+	if len(a.Args) > 0 && (a.kind == "shell" || a.kind == "desktop") {
 		return fmt.Errorf("args: not for %s, which has its own arguments", a.kind)
 	}
 	return nil
 }
 
 // adopt makes the rules offer the application name for a file of type mime called base, and
-// returns the index of the rule it changes or adds, or -1 when none: no type to match.
+// returns the index of the rule it changes or adds, or none without a type to match.
 // first makes it the default. Else it comes after def, the default it keeps: in the rule of
 // def. A rule for a MIME glob or * would offer it for more types: a rule for the type, which
 // outranks them, gets it instead. So does a rule that matches other files too: a copy of it
 // for the pattern that matches this one, before it, which outranks it.
-func (c *Config) adopt(mime, base, name, def string, first bool) int {
-	user := len(c.Rules) - 1 // the last one is ouvrir's, for xdg-open
-	best, bestRank := -1, 4
-	for i, r := range c.Rules[:user] {
-		if k, ok := rank(r.Match, mime, base); ok && k < bestRank && (first || slices.Contains(r.With, def)) {
-			best, bestRank = i, k
-		}
+func (c *Config) adopt(mime, base, name, def string, first bool) mo.Option[int] {
+	best, found := c.bestRule(mime, base, func(rule Rule) bool { return first || slices.Contains(rule.With, def) }).Get()
+	if !found || best.rank > rankMIME {
+		return c.adoptInNewRule(mime, base, name, def, first)
 	}
-	if best < 0 || bestRank > 1 {
-		pattern := mime
-		if pattern == "" {
-			// A glob character in the file name would make a rule for other files too.
-			if pattern = strings.ToLower(filepath.Ext(base)); !plainExt.MatchString(pattern) {
-				return -1
-			}
-		}
-		with := []string{def, name}
-		if first {
-			with = []string{name}
-		}
-		c.Rules = slices.Insert(c.Rules, user, Rule{Match: []string{pattern}, With: with})
-		return user
+	rule := c.Rules[best.index]
+	with := offering(rule.With, name, first)
+	if !rule.shared(mime, base) {
+		c.Rules[best.index].With = with
+		return mo.Some(best.index)
 	}
-	with := slices.DeleteFunc(slices.Clone(c.Rules[best].With), func(n string) bool { return n == name && first })
+	own, _ := lo.Find(rule.Match, func(pattern string) bool { return patternRank(pattern, mime, base) == mo.Some(best.rank) })
+	c.Rules = slices.Insert(c.Rules, best.index, Rule{Match: []string{own}, With: with})
+	return mo.Some(best.index)
+}
+
+// adoptInNewRule is adopt with a rule of its own for the type of the file, the last one but
+// that of ouvrir.
+func (c *Config) adoptInNewRule(mime, base, name, def string, first bool) mo.Option[int] {
+	pattern, ok := ownPattern(mime, base).Get()
+	if !ok {
+		return mo.None[int]()
+	}
+	with := []string{def, name}
 	if first {
-		with = slices.Insert(with, 0, name)
-	} else if !slices.Contains(with, name) {
-		with = append(with, name)
+		with = []string{name}
 	}
-	own, shared := "", false
-	for _, p := range c.Rules[best].Match {
-		k, ok := rank([]string{p}, mime, base)
-		shared = shared || !ok || k > 1 // a MIME glob or * matches other files too
-		if ok && k == bestRank && own == "" {
-			own = p
-		}
+	last := len(c.Rules) - 1
+	c.Rules = slices.Insert(c.Rules, last, Rule{Match: []string{pattern}, With: with})
+	return mo.Some(last)
+}
+
+// ownPattern returns the pattern for the files like the one of type mime called base: its
+// type, else its extension.
+func ownPattern(mime, base string) mo.Option[string] {
+	if mime != "" {
+		return mo.Some(mime)
 	}
-	if shared {
-		c.Rules = slices.Insert(c.Rules, best, Rule{Match: []string{own}, With: with})
-		return best
+	// A glob character in the file name would make a rule for other files too.
+	extension := strings.ToLower(filepath.Ext(base))
+	return mo.TupleToOption(extension, plainExt.MatchString(extension))
+}
+
+// offering returns with and the application name: before the others when first, else after
+// them, unless it is already there.
+func offering(with []string, name string, first bool) []string {
+	switch {
+	case first:
+		return slices.Concat([]string{name}, lo.Without(with, name))
+	case slices.Contains(with, name):
+		return slices.Clone(with)
 	}
-	c.Rules[best].With = with
-	return best
+	return slices.Concat(with, []string{name})
+}
+
+// rankedRule is a rule that matches a file, by its index, and how closely: see rank.
+type rankedRule struct{ index, rank int }
+
+// bestRule returns the first of the rules of c that match the file the most closely, among
+// those that suit, but for the last one, that of ouvrir.
+func (c *Config) bestRule(mime, base string, suits func(Rule) bool) mo.Option[rankedRule] {
+	matching := lo.FilterMap(c.Rules[:len(c.Rules)-1], func(rule Rule, index int) (rankedRule, bool) {
+		closeness, ok := rank(rule.Match, mime, base).Get()
+		return rankedRule{index, closeness}, ok && suits(rule)
+	})
+	if len(matching) == 0 {
+		return mo.None[rankedRule]()
+	}
+	return mo.Some(slices.MinFunc(matching, func(a, b rankedRule) int { return cmp.Compare(a.rank, b.rank) }))
+}
+
+// shared reports whether r matches other files than those like the one of type mime called
+// base: with another pattern, or with a MIME glob or *.
+func (r Rule) shared(mime, base string) bool {
+	return lo.SomeBy(r.Match, func(pattern string) bool {
+		return patternRank(pattern, mime, base).OrElse(rankAny) > rankMIME
+	})
 }
 
 // removal returns the change that removes the applications names from c: from apps, from
 // the with lists of the rules, and the rules left without any.
 func (c *Config) removal(names []string) configEdit {
-	e := configEdit{removed: names, rules: map[int]Rule{}, base: c.Rules}
-	for i, r := range c.Rules[:len(c.Rules)-1] { // the last one is ouvrir's
-		with := slices.DeleteFunc(slices.Clone(r.With), func(n string) bool { return slices.Contains(names, n) })
-		if len(with) < len(r.With) {
-			e.rules[i] = Rule{Match: r.Match, With: with}
+	edit := configEdit{removed: names, rules: map[int]Rule{}, base: c.Rules}
+	for index, rule := range c.Rules[:len(c.Rules)-1] { // the last one is ouvrir's
+		if with := lo.Without(rule.With, names...); len(with) < len(rule.With) {
+			edit.rules[index] = Rule{Match: rule.Match, With: with}
 		}
 	}
-	return e
+	return edit
 }
 
 // plainExt is a file extension without glob characters, that match takes as it is.
@@ -333,11 +389,10 @@ var plainExt = regexp.MustCompile(`^\.[a-z0-9._+-]+$`)
 
 // installed reports whether the application name can run, once per name.
 func (c *Config) installed(name string) bool {
-	ok, seen := c.cache[name]
+	runs, seen := c.cache[name]
 	if !seen {
-		a := c.Apps[name]
-		ok = a.installed(c.here)
-		c.cache[name] = ok
+		runs = c.Apps[name].installed(c.here)
+		c.cache[name] = runs
 	}
-	return ok
+	return runs
 }

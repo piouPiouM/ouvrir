@@ -73,14 +73,14 @@ func mistypedCommand(cmd *cobra.Command, args []string) error {
 	if len(args) != 1 || cmd.ArgsLenAtDash() >= 0 || fileExists(args[0]) {
 		return nil
 	}
-	if s := cmd.SuggestionsFor(args[0]); len(s) > 0 {
-		return usageError{fmt.Errorf("unknown command %q, did you mean %s? To open a file of that name: ouvrir ./%s", args[0], strings.Join(s, " or "), args[0])}
+	if similar := cmd.SuggestionsFor(args[0]); len(similar) > 0 {
+		return usageError{fmt.Errorf("unknown command %q, did you mean %s? To open a file of that name: ouvrir ./%s", args[0], strings.Join(similar, " or "), args[0])}
 	}
 	return nil
 }
 
-func fileExists(p string) bool {
-	_, err := os.Lstat(p)
+func fileExists(path string) bool {
+	_, err := os.Lstat(path)
 	return err == nil
 }
 
@@ -110,14 +110,14 @@ func (f *terminalFlag) String() string {
 	return string(*f)
 }
 
-func (f *terminalFlag) Set(v string) error {
-	switch m := ouvrir.TerminalMode(v); m {
+func (f *terminalFlag) Set(value string) error {
+	switch mode := ouvrir.TerminalMode(value); mode {
 	case "auto":
 		*f = terminalFlag(ouvrir.TerminalAuto)
 	case ouvrir.TerminalHere, ouvrir.TerminalNew:
-		*f = terminalFlag(m)
+		*f = terminalFlag(mode)
 	default:
-		return fmt.Errorf("%q is not auto, here or new", v)
+		return fmt.Errorf("%q is not auto, here or new", value)
 	}
 	return nil
 }
@@ -126,9 +126,9 @@ func (f *terminalFlag) Type() string { return "where" }
 
 // options returns the options of a command that opens files.
 func (f *terminalFlag) options(cmd *cobra.Command, dryRun bool) ouvrir.Options {
-	o := options(cmd, dryRun)
-	o.Terminal = ouvrir.TerminalMode(*f)
-	return o
+	opts := options(cmd, dryRun)
+	opts.Terminal = ouvrir.TerminalMode(*f)
+	return opts
 }
 
 // completeApps completes the names and aliases of the applications of the configuration.

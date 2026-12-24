@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
-	"os"
 	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/samber/lo"
+	"github.com/samber/mo"
 )
 
 // column is a column of the scan list, which it can be sorted by.
@@ -23,11 +24,11 @@ type column struct {
 // The columns of the lists, the App ID last: it shows only after i.
 var (
 	scanColumns = []column{
-		{"Name", func(a foundApp) string { return a.title }},
-		{"Kind", func(a foundApp) string { return a.kind }},
-		{"App ID", func(a foundApp) string { return a.id }},
+		{"Name", func(app foundApp) string { return app.title }},
+		{"Kind", func(app foundApp) string { return app.kind }},
+		{"App ID", func(app foundApp) string { return app.id }},
 	}
-	pickColumns = slices.Insert(slices.Clone(scanColumns), 2, column{"Runs", func(a foundApp) string { return a.value }})
+	pickColumns = slices.Insert(slices.Clone(scanColumns), 2, column{"Runs", func(app foundApp) string { return app.value }})
 )
 
 const (
@@ -69,65 +70,56 @@ type appList struct {
 func newAppList(apps []foundApp) appList {
 	filter := textinput.New()
 	filter.Prompt = "/"
-	selected := map[string]bool{}
-	for _, a := range apps {
-		selected[a.name] = a.configured
-	}
+	selected := lo.SliceToMap(apps, func(app foundApp) (string, bool) { return app.name, app.configured })
 	return appList{all: scanColumns, filter: filter, selected: selected, height: listRows + listChrome}.sorted(apps, nameColumn)
 }
 
 // newPickList returns the list of the pick of the applications apps for files, in this order.
 func newPickList(apps []foundApp, files []string) appList {
-	l := newAppList(nil)
-	l.all, l.files, l.sortBy, l.apps = pickColumns, files, -1, apps
-	return l.filtered()
+	list := newAppList(nil)
+	list.all, list.files, list.sortBy, list.apps = pickColumns, files, -1, apps
+	return list.filtered()
 }
 
 // pickApps asks on the terminal which of apps to keep: it returns those to add to the
 // configuration, and the names of those to remove from it.
 func pickApps(apps []foundApp) (added []foundApp, removed []string, err error) {
-	l, err := runList(newAppList(apps), "scan")
+	list, err := runList(newAppList(apps), "scan")
 	if err != nil {
 		return nil, nil, err
 	}
-	added, removed = l.changes()
+	added, removed = list.changes()
 	return added, removed, nil
 }
 
 // changes returns the applications selected that the configuration does not have, and the
 // names of those it has that are no longer selected, once each.
 func (l appList) changes() (added []foundApp, removed []string) {
-	for _, a := range l.apps {
-		switch {
-		case a.configured && !l.selected[a.name] && !slices.Contains(removed, a.name):
-			removed = append(removed, a.name)
-		case !a.configured && l.selected[a.name]:
-			added = append(added, a)
-		}
-	}
-	return added, removed
+	added = lo.Filter(l.apps, func(app foundApp, _ int) bool { return !app.configured && l.selected[app.name] })
+	removed = lo.FilterMap(l.apps, func(app foundApp, _ int) (string, bool) { return app.name, app.configured && !l.selected[app.name] })
+	return added, lo.Uniq(removed)
 }
 
-// runList shows l on the terminal until it closes. flag names the command, for the error.
-func runList(l appList, flag string) (appList, error) {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+// runList shows list on the terminal until it closes. flag names the command, for the error.
+func runList(list appList, flag string) (appList, error) {
+	tty, err := openTerminal(flag)
 	if err != nil {
-		return l, fmt.Errorf("%s needs a terminal: %w", flag, err)
+		return list, err
 	}
 	defer func() { _ = tty.Close() }() // the answer is already read: nothing to lose
-	l.line, _ = currentLine(tty)
-	end, err := tea.NewProgram(l, tea.WithInput(tty), tea.WithOutput(tty)).Run()
+	list.line, _ = currentLine(tty)
+	end, err := tea.NewProgram(list, tea.WithInput(tty), tea.WithOutput(tty)).Run()
 	if errors.Is(err, tea.ErrInterrupted) {
-		return l, errCancelled
+		return list, errCancelled
 	}
 	if err != nil {
-		return l, err
+		return list, err
 	}
-	l, ok := end.(appList)
-	if !ok || !l.closed || l.cancelled { // not closed: SIGTERM ended it, without an answer
-		return l, errCancelled
+	closed, ok := end.(appList)
+	if !ok || !closed.closed || closed.cancelled { // not closed: SIGTERM ended it, without an answer
+		return closed, errCancelled
 	}
-	return l, nil
+	return closed, nil
 }
 
 // picking reports whether l is the list of the pick.
@@ -155,104 +147,154 @@ func (l appList) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		l.apps, l.loaded = append(l.apps, msg...), true
 		return l.filtered(), nil
 	}
-	var cmd tea.Cmd
-	l.filter, cmd = l.filter.Update(msg)
-	return l.filtered(), cmd // a paste changes the filter too
+	var command tea.Cmd
+	l.filter, command = l.filter.Update(msg)
+	return l.filtered(), command // a paste changes the filter too
+}
+
+// reaction is what a key makes of the list, and the command that follows.
+type reaction struct {
+	list    appList
+	command tea.Cmd
+}
+
+func reacts(list appList, command tea.Cmd) mo.Option[reaction] {
+	return mo.Some(reaction{list, command})
 }
 
 // press handles a key: those of both modes first, then those of the filter, or the list.
-func (l appList) press(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	switch k.String() {
+func (l appList) press(pressed tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	for _, handle := range []func(tea.KeyPressMsg) mo.Option[reaction]{l.pressAnywhere, l.pressInFilter, l.pressInPick, l.pressInList} {
+		if after, handled := handle(pressed).Get(); handled {
+			return after.list, after.command
+		}
+	}
+	return l, nil
+}
+
+// pressAnywhere handles the keys that work while typing the filter too.
+func (l appList) pressAnywhere(pressed tea.KeyPressMsg) mo.Option[reaction] {
+	switch pressed.String() {
 	case "ctrl+c":
-		l.closed, l.cancelled = true, true
-		return l, tea.Quit
+		return reacts(l.cancel())
 	case "up":
-		return l.moved(-1), nil
+		return reacts(l.moved(-1), nil)
 	case "down":
-		return l.moved(1), nil
+		return reacts(l.moved(1), nil)
 	case "pgup":
-		return l.moved(-l.visible()), nil
+		return reacts(l.moved(-l.visible()), nil)
 	case "pgdown":
-		return l.moved(l.visible()), nil
+		return reacts(l.moved(l.visible()), nil)
 	case "ctrl+a":
 		if l.picking() {
-			return l, nil
+			return reacts(l, nil)
 		}
-		return l.toggled(l.rows), nil
+		return reacts(l.toggled(l.rows), nil)
 	case "esc":
 		if !l.filtering && l.filter.Value() == "" {
-			l.closed, l.cancelled = true, true
-			return l, tea.Quit
+			return reacts(l.cancel())
 		}
 		l.filter.SetValue("")
-		l.filtering = false
-		l.filter.Blur()
-		return l.filtered(), nil
+		return reacts(l.leaveFilter().filtered(), nil)
 	}
-	if l.filtering {
-		if k.String() == "enter" {
-			l.filtering = false
-			l.filter.Blur()
-			return l, nil
+	return mo.None[reaction]()
+}
+
+// pressInFilter handles the other keys while typing the filter.
+func (l appList) pressInFilter(pressed tea.KeyPressMsg) mo.Option[reaction] {
+	if !l.filtering {
+		return mo.None[reaction]()
+	}
+	if pressed.String() == "enter" {
+		return reacts(l.leaveFilter(), nil)
+	}
+	var command tea.Cmd
+	l.filter, command = l.filter.Update(pressed)
+	return reacts(l.filtered(), command)
+}
+
+// pressInPick handles the keys that the pick has of its own, or that do nothing there.
+func (l appList) pressInPick(pressed tea.KeyPressMsg) mo.Option[reaction] {
+	if !l.picking() {
+		return mo.None[reaction]()
+	}
+	switch name := pressed.String(); name {
+	case "enter", "o", "d":
+		if len(l.rows) == 0 {
+			return reacts(l, nil)
 		}
-		var cmd tea.Cmd
-		l.filter, cmd = l.filter.Update(k)
-		return l.filtered(), cmd
+		l.closed, l.save, l.first = true, name == "o", name == "d"
+		return reacts(l, tea.Quit)
+	case "a":
+		return reacts(l.toggleOthers())
+	case "space", "x", "s":
+		return reacts(l, nil) // the scan's
 	}
-	if l.picking() {
-		switch k.String() {
-		case "enter", "o", "d":
-			if len(l.rows) == 0 {
-				return l, nil
-			}
-			l.closed, l.save, l.first = true, k.String() == "o", k.String() == "d"
-			return l, tea.Quit
-		case "a":
-			if l.more == nil {
-				return l, nil
-			}
-			l.showAll = !l.showAll
-			if !l.asked {
-				l.asked = true
-				more := l.more
-				return l, func() tea.Msg { return othersMsg(more()) }
-			}
-			return l.filtered(), nil
-		case "space", "x", "s":
-			return l, nil // the scan's
-		}
-	}
-	switch k.String() {
+	return mo.None[reaction]()
+}
+
+// pressInList handles the keys of the list, when not typing the filter.
+func (l appList) pressInList(pressed tea.KeyPressMsg) mo.Option[reaction] {
+	switch pressed.String() {
 	case "enter":
 		l.closed = true
-		return l, tea.Quit
+		return reacts(l, tea.Quit)
 	case "space", "x":
 		if len(l.rows) > 0 {
-			return l.toggled(l.rows[l.cursor : l.cursor+1]), nil
+			return reacts(l.toggled(l.rows[l.cursor:l.cursor+1]), nil)
 		}
 	case "/":
 		l.filtering = true
-		return l, l.filter.Focus()
+		command := l.filter.Focus()
+		return reacts(l, command)
 	case "s":
-		return l.sorted(l.apps, l.nextSort()), nil
+		return reacts(l.sorted(l.apps, l.nextSort()), nil)
 	case "i":
 		l.showID = !l.showID
 		if !l.showID && l.sortBy == l.idColumn() {
-			return l.sorted(l.apps, nameColumn), nil
+			return reacts(l.sorted(l.apps, nameColumn), nil)
 		}
+		return reacts(l, nil)
 	case "a":
 		l.showAll = !l.showAll
-		return l.filtered(), nil
+		return reacts(l.filtered(), nil)
 	case "k":
-		return l.moved(-1), nil
+		return reacts(l.moved(-1), nil)
 	case "j":
-		return l.moved(1), nil
+		return reacts(l.moved(1), nil)
 	case "home", "g":
-		return l.moved(-len(l.rows)), nil
+		return reacts(l.moved(-len(l.rows)), nil)
 	case "end", "G":
-		return l.moved(len(l.rows)), nil
+		return reacts(l.moved(len(l.rows)), nil)
 	}
-	return l, nil
+	return mo.None[reaction]()
+}
+
+// cancel closes the list without an answer.
+func (l appList) cancel() (appList, tea.Cmd) {
+	l.closed, l.cancelled = true, true
+	return l, tea.Quit
+}
+
+// leaveFilter goes back to the list, with the filter as it is.
+func (l appList) leaveFilter() appList {
+	l.filtering = false
+	l.filter.Blur()
+	return l
+}
+
+// toggleOthers shows or hides the other applications of the pick, which it finds the first
+// time.
+func (l appList) toggleOthers() (appList, tea.Cmd) {
+	if l.more == nil {
+		return l, nil
+	}
+	l.showAll = !l.showAll
+	if l.asked {
+		return l.filtered(), nil
+	}
+	l.asked = true
+	return l, func() tea.Msg { return othersMsg(l.more()) }
 }
 
 // othersMsg brings the other applications of the pick, found once a is pressed: finding
@@ -277,31 +319,32 @@ func (l appList) nextSort() int { return (l.sortBy + 1) % len(l.columns()) }
 // offered returns the applications on offer, the filter aside. One already selected, or in
 // the configuration, stays when those that take no file are hidden.
 func (l appList) offered() []foundApp {
-	return slices.DeleteFunc(slices.Clone(l.apps), func(a foundApp) bool {
+	return lo.Filter(l.apps, func(app foundApp, _ int) bool {
 		if l.picking() {
-			return a.other && !l.showAll
+			return !app.other || l.showAll
 		}
-		return !a.opensFiles && !l.showAll && !a.configured && !l.selected[a.name]
+		return app.opensFiles || l.showAll || app.configured || l.selected[app.name]
 	})
 }
 
 // toggled selects rows, or none of them when all are selected. Those of the configuration
 // that are not selected leave it.
 func (l appList) toggled(rows []foundApp) appList {
-	all := !slices.ContainsFunc(rows, func(a foundApp) bool { return !l.selected[a.name] })
-	for _, a := range rows {
-		l.selected[a.name] = !all
+	all := lo.EveryBy(rows, func(app foundApp) bool { return l.selected[app.name] })
+	for _, app := range rows {
+		l.selected[app.name] = !all
 	}
 	return l
 }
 
 // sorted sorts apps by a column, then by name, case aside.
 func (l appList) sorted(apps []foundApp, by int) appList {
+	column := l.all[by]
 	l.sortBy = by
 	l.apps = slices.SortedStableFunc(slices.Values(apps), func(a, b foundApp) int {
 		return cmp.Or(
-			cmp.Compare(strings.ToLower(l.all[by].of(a)), strings.ToLower(l.all[by].of(b))),
-			cmp.Compare(strings.ToLower(a.title), strings.ToLower(b.title)),
+			cmp.Compare(strings.ToLower(column.of(a)), strings.ToLower(column.of(b))),
+			byTitle(a, b),
 			cmp.Compare(a.name, b.name),
 		)
 	})
@@ -315,132 +358,183 @@ func (l appList) filtered() appList {
 	if l.cursor < len(l.rows) {
 		current = l.rows[l.cursor].name
 	}
-	l.rows = slices.DeleteFunc(l.offered(), func(a foundApp) bool {
-		return !containsFold(a.name, l.filter.Value()) && !slices.ContainsFunc(l.all, func(c column) bool { return containsFold(c.of(a), l.filter.Value()) })
-	})
-	l.cursor = max(0, slices.IndexFunc(l.rows, func(a foundApp) bool { return a.name == current }))
+	l.rows = lo.Filter(l.offered(), func(app foundApp, _ int) bool { return l.matches(app) })
+	l.cursor = max(0, slices.IndexFunc(l.rows, func(app foundApp) bool { return app.name == current }))
 	return l
+}
+
+// matches reports whether the filter lets app through.
+func (l appList) matches(app foundApp) bool {
+	part := l.filter.Value()
+	return containsFold(app.name, part) || lo.SomeBy(l.all, func(column column) bool { return containsFold(column.of(app), part) })
 }
 
 // visible returns how many rows show at once: the files of the pick take lines too.
 func (l appList) visible() int {
-	chrome := listChrome
-	if l.picking() {
-		chrome += len(strings.Split(listFiles(l.files, 5), "\n"))
+	return max(1, min(listRows, l.height-listChrome-len(l.fileLines())))
+}
+
+// fileLines returns the lines that name the files of the pick: none for the scan.
+func (l appList) fileLines() []string {
+	if !l.picking() {
+		return nil
 	}
-	return max(1, min(listRows, l.height-chrome))
+	return strings.Split(listFiles(l.files, 5), "\n")
 }
 
 func (l appList) View() tea.View {
 	if l.closed {
 		return tea.NewView("") // leaves nothing on the screen
 	}
-	shownColumns, offered := l.columns(), l.offered()
-	widths := make([]int, len(shownColumns))
-	header := "      "
-	for i, c := range shownColumns {
-		title := c.title
-		if i == l.sortBy {
-			title += " ↓"
-		}
-		widths[i] = lipgloss.Width(title)
-		for _, a := range offered { // all of them: the columns stay still while filtering
-			widths[i] = max(widths[i], lipgloss.Width(shown(c.of(a))))
-		}
-		if i == tagColumn && l.tagged() {
-			header += pad("", tagWidth) + "  "
-		}
-		header += pad(title, widths[i]) + "  "
-	}
-	added, removed := l.changes()
-	title, status := "Add to the configuration, or remove from it", fmt.Sprintf("%d of %d applications · %d selected · ", len(l.rows), len(offered), len(added))
-	if len(removed) > 0 {
-		status = styleFaint.Render(status) + styleKO.Render(fmt.Sprintf("%d removed", len(removed)))
-	} else {
-		status = styleFaint.Render(status + "0 removed")
-	}
+	columns := l.columns()
+	widths := l.widths(columns)
+	title := "Add to the configuration, or remove from it"
 	if l.picking() {
-		title, status = "Open with", styleFaint.Render(fmt.Sprintf("%d of %d applications", len(l.rows), len(offered)))
-		header = header[len("[ ] "):]
+		title = "Open with"
 	}
-	if l.filtering || l.filter.Value() != "" {
-		status = l.filter.View() + "  " + status
-	}
-	lines := []string{styleTitle.Render(title)}
-	if l.picking() {
-		lines = append(lines, strings.Split(listFiles(l.files, 5), "\n")...)
-	}
-	lines = append(lines, status, styleFaint.Render(header))
 	top := max(0, min(l.cursor-l.visible()/2, len(l.rows)-l.visible()))
-	for i := top; i < min(top+l.visible(), len(l.rows)); i++ {
-		lines = append(lines, l.row(l.rows[i], i == l.cursor, shownColumns, widths))
-	}
-	lines = append(lines, "")
-	for h := range strings.SplitSeq(l.help(), "\n") {
-		lines = append(lines, styleFaint.Render(h))
-	}
+	shownRows := l.rows[top:min(top+l.visible(), len(l.rows))]
+	lines := slices.Concat(
+		[]string{styleTitle.Render(title)},
+		l.fileLines(),
+		[]string{l.status(), styleFaint.Render(l.header(columns, widths))},
+		lo.Map(shownRows, func(app foundApp, index int) string { return l.row(app, top+index == l.cursor, columns, widths) }),
+		[]string{""},
+		lo.Map(strings.Split(l.help(), "\n"), func(line string, _ int) string { return styleFaint.Render(line) }),
+	)
 	if l.width > 0 {
-		for i, s := range lines {
-			lines[i] = lipgloss.NewStyle().MaxWidth(l.width).Render(s)
-		}
+		cut := lipgloss.NewStyle().MaxWidth(l.width)
+		lines = lo.Map(lines, func(line string, _ int) string { return cut.Render(line) })
 	}
 	return tea.NewView(strings.Join(lines, "\n"))
 }
 
+// heading returns the title of a column, by its index, with the mark of the one the list is
+// sorted by.
+func (l appList) heading(column column, index int) string {
+	if index == l.sortBy {
+		return column.title + " ↓"
+	}
+	return column.title
+}
+
+// widths returns the width of each of columns, for all the applications on offer: the
+// columns stay still while filtering.
+func (l appList) widths(columns []column) []int {
+	offered := l.offered()
+	return lo.Map(columns, func(column column, index int) int {
+		values := lo.Map(offered, func(app foundApp, _ int) string { return shown(column.of(app)) })
+		return max(lipgloss.Width(l.heading(column, index)), widest(values))
+	})
+}
+
+// header returns the titles of columns, above their rows.
+func (l appList) header(columns []column, widths []int) string {
+	header := "      "
+	if l.picking() {
+		header = "  " // without the marks
+	}
+	for index, column := range columns {
+		if index == tagColumn && l.tagged() {
+			header += pad("", tagWidth) + "  "
+		}
+		header += pad(l.heading(column, index), widths[index]) + "  "
+	}
+	return header
+}
+
+// status returns the filter, if any, and how many applications show, and change.
+func (l appList) status() string {
+	status := fmt.Sprintf("%d of %d applications", len(l.rows), len(l.offered()))
+	added, removed := l.changes()
+	switch {
+	case l.picking():
+		status = styleFaint.Render(status)
+	case len(removed) > 0:
+		status = styleFaint.Render(fmt.Sprintf("%s · %d selected · ", status, len(added))) + styleKO.Render(fmt.Sprintf("%d removed", len(removed)))
+	default:
+		status = styleFaint.Render(fmt.Sprintf("%s · %d selected · 0 removed", status, len(added)))
+	}
+	if l.filtering || l.filter.Value() != "" {
+		return l.filter.View() + "  " + status
+	}
+	return status
+}
+
+// rowStyle is how the parts of a row look: on the current line, all of them carry its
+// background, as a style ends with a reset, which would cut it.
+type rowStyle struct{ base, faint lipgloss.Style }
+
+// on returns style with the background of the row.
+func (r rowStyle) on(style lipgloss.Style) lipgloss.Style { return style.Inherit(r.base) }
+
 // row renders one application. The current one gets a background over the whole line, and no
 // faint text, to read its columns across.
-func (l appList) row(a foundApp, current bool, shownColumns []column, widths []int) string {
-	base, faint := lipgloss.NewStyle(), styleFaint
+func (l appList) row(app foundApp, current bool, columns []column, widths []int) string {
+	look := rowStyle{base: lipgloss.NewStyle(), faint: styleFaint}
 	if current {
-		base = base.Background(l.line)
-		faint = base
+		look.base = look.base.Background(l.line)
+		look.faint = look.base
 	}
-	// Each part carries the background: a style ends with a reset, which would cut it.
-	on := func(s lipgloss.Style) lipgloss.Style { return s.Inherit(base) }
-	pointer, mark := base.Render("  "), base.Render("[ ] ")
-	styles := []lipgloss.Style{base, on(styleKind), faint, faint}
+	pointer, styles := look.base.Render("  "), []lipgloss.Style{look.base, look.on(styleKind), look.faint, look.faint}
 	if current {
-		pointer, styles[0] = on(styleTitle).Render("> "), on(styleName)
+		pointer, styles[0] = look.on(styleTitle).Render("> "), look.on(styleName)
 	}
-	if l.selected[a.name] {
-		mark = on(styleOK).Render("[✓] ")
+	if app.configured && !l.picking() {
+		styles = lo.RepeatBy(len(styles), func(int) lipgloss.Style { return look.faint.Italic(true) })
 	}
-	tag, tagStyle := "", base
-	if !a.opensFiles && !l.picking() {
-		tag, tagStyle = tagNoFile, on(styleWhy)
-	}
-	if l.picking() {
-		mark = ""
-		switch {
-		case a.other:
-			tag, tagStyle = "other type", on(styleWhy)
-		case !a.configured:
-			tag, tagStyle = "not in config", on(styleOK)
-		case a.unruled:
-			tag, tagStyle = "not in rules", on(styleOK)
-		}
-	} else if a.configured {
-		mark, tag, tagStyle = faint.Render("[✓] "), "in config", on(styleOK)
-		if !l.selected[a.name] {
-			mark = base.Render("[") + on(styleKO).Render("✗") + base.Render("] ")
-		}
-		for i := range styles {
-			styles[i] = faint.Italic(true)
-		}
-	}
-	s := pointer + mark
-	for i, c := range shownColumns {
-		if i == tagColumn && l.tagged() {
-			s += tagStyle.Render(pad(tag, tagWidth)) + base.Render("  ")
+	tag, tagStyle := l.tag(app)
+	tagStyle = look.on(tagStyle)
+	line := pointer + l.mark(app, look)
+	for index, column := range columns {
+		if index == tagColumn && l.tagged() {
+			line += tagStyle.Render(pad(tag, tagWidth)) + look.base.Render("  ")
 			tag = ""
 		}
-		s += styles[i].Render(pad(shown(c.of(a)), widths[i])) + base.Render("  ")
+		line += styles[index].Render(pad(shown(column.of(app)), widths[index])) + look.base.Render("  ")
 	}
-	s += tagStyle.Render(tag)
+	line += tagStyle.Render(tag)
 	if current {
-		s += base.Render(pad("", l.width-lipgloss.Width(s)))
+		line += look.base.Render(pad("", l.width-lipgloss.Width(line)))
 	}
-	return s
+	return line
+}
+
+// mark returns the box of app in the scan: selected, removed or neither. The pick has none.
+func (l appList) mark(app foundApp, look rowStyle) string {
+	switch selected := l.selected[app.name]; {
+	case l.picking():
+		return ""
+	case app.configured && selected:
+		return look.faint.Render("[✓] ")
+	case app.configured:
+		return look.base.Render("[") + look.on(styleKO).Render("✗") + look.base.Render("] ")
+	case selected:
+		return look.on(styleOK).Render("[✓] ")
+	}
+	return look.base.Render("[ ] ")
+}
+
+// tag returns what to know of app, or "", and its style.
+func (l appList) tag(app foundApp) (string, lipgloss.Style) {
+	if l.picking() {
+		switch {
+		case app.other:
+			return "other type", styleWhy
+		case !app.configured:
+			return "not in config", styleOK
+		case app.unruled:
+			return "not in rules", styleOK
+		}
+		return "", lipgloss.NewStyle()
+	}
+	switch {
+	case app.configured:
+		return "in config", styleOK
+	case !app.opensFiles:
+		return tagNoFile, styleWhy
+	}
+	return "", lipgloss.NewStyle()
 }
 
 func (l appList) help() string {
@@ -455,45 +549,64 @@ func (l appList) help() string {
 		esc = "clear the filter"
 	}
 	if l.picking() {
-		more := ""
-		switch {
-		case l.more == nil:
-		case l.showAll && !l.loaded:
-			more = " • finding the other applications…"
-		case l.showAll:
-			more = " • a hide the other applications"
-		case l.loaded:
-			more = fmt.Sprintf(" • a show %d other applications", len(l.apps)-len(l.offered()))
-		default:
-			more = " • a show the other applications"
-		}
-		save := ""
-		if len(l.rows) > 0 {
-			switch a := l.rows[l.cursor]; {
-			case !a.configured:
-				save = " • o open, add to the configuration"
-			case a.unruled:
-				save = " • o open, add to the rules"
-			}
-		}
-		return fmt.Sprintf("↑↓ move • / filter • i %s app IDs%s\nenter open%s • d open, make it the default • esc %s", ids, more, save, esc)
-	}
-	all := ""
-	if l.showAll {
-		all = " • a hide those that take no file"
-	} else if n := len(l.apps) - len(l.offered()); n > 0 {
-		all = fmt.Sprintf(" • a show %d more that take no file", n)
+		return fmt.Sprintf("↑↓ move • / filter • i %s app IDs%s\nenter open%s • d open, make it the default • esc %s", ids, l.othersHelp(), l.saveHelp(), esc)
 	}
 	return fmt.Sprintf("space select • / filter • s sort by %s • i %s app IDs%s\nenter save • esc %s",
-		strings.ToLower(l.columns()[l.nextSort()].title), ids, all, esc)
+		strings.ToLower(l.columns()[l.nextSort()].title), ids, l.hiddenHelp(), esc)
 }
 
-// pad fills s with spaces up to width, in terminal cells.
-func pad(s string, width int) string {
-	return s + strings.Repeat(" ", max(0, width-lipgloss.Width(s)))
+// othersHelp says what a does in the pick.
+func (l appList) othersHelp() string {
+	switch {
+	case l.more == nil:
+		return ""
+	case l.showAll && !l.loaded:
+		return " • finding the other applications…"
+	case l.showAll:
+		return " • a hide the other applications"
+	case l.loaded:
+		return fmt.Sprintf(" • a show %d other applications", len(l.apps)-len(l.offered()))
+	}
+	return " • a show the other applications"
 }
 
-// containsFold reports whether s contains part, case aside.
-func containsFold(s, part string) bool {
-	return strings.Contains(strings.ToLower(s), strings.ToLower(part))
+// saveHelp says what o does for the current application of the pick.
+func (l appList) saveHelp() string {
+	if len(l.rows) == 0 {
+		return ""
+	}
+	switch app := l.rows[l.cursor]; {
+	case !app.configured:
+		return " • o open, add to the configuration"
+	case app.unruled:
+		return " • o open, add to the rules"
+	}
+	return ""
+}
+
+// hiddenHelp says what a does in the scan.
+func (l appList) hiddenHelp() string {
+	hidden := len(l.apps) - len(l.offered())
+	switch {
+	case l.showAll:
+		return " • a hide those that take no file"
+	case hidden > 0:
+		return fmt.Sprintf(" • a show %d more that take no file", hidden)
+	}
+	return ""
+}
+
+// pad fills text with spaces up to width, in terminal cells.
+func pad(text string, width int) string {
+	return text + strings.Repeat(" ", max(0, width-lipgloss.Width(text)))
+}
+
+// widest returns the width of the widest of texts, in terminal cells.
+func widest(texts []string) int {
+	return lo.Max(lo.Map(texts, func(text string, _ int) int { return lipgloss.Width(text) }))
+}
+
+// containsFold reports whether text contains part, case aside.
+func containsFold(text, part string) bool {
+	return strings.Contains(strings.ToLower(text), strings.ToLower(part))
 }
