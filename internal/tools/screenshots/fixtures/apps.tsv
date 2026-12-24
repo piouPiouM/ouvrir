@@ -1,0 +1,39 @@
+# Desktop ID	Name	Exec	MIME types, separated by spaces, or -	Other keys, separated by ;
+Alacritty	Alacritty	alacritty	-
+btop	btop++	btop	-	Terminal=true
+code	Visual Studio Code	code %F	text/plain
+gimp	GNU Image Manipulation Program	gimp %U	image/png image/jpeg image/webp
+htop	Htop	htop	-	Terminal=true
+libreoffice-calc	LibreOffice Calc	libreoffice --calc %U	application/vnd.oasis.opendocument.spreadsheet
+libreoffice-impress	LibreOffice Impress	libreoffice --impress %U	application/vnd.oasis.opendocument.presentation
+libreoffice-writer	LibreOffice Writer	libreoffice --writer %U	application/vnd.oasis.opendocument.text
+me.proton.Mail	Proton Mail	flatpak run me.proton.Mail %U	message/rfc822	X-Flatpak=me.proton.Mail
+me.proton.Pass	Proton Pass	flatpak run me.proton.Pass	-	X-Flatpak=me.proton.Pass
+mpv	mpv Media Player	mpv --player-operation-mode=pseudo-gui -- %U	video/mp4 video/webm audio/mpeg
+net.thunderbird.Thunderbird	Thunderbird	thunderbird %u	message/rfc822
+nvim	Neovim	nvim %F	text/plain text/markdown	Terminal=true
+org.audacityteam.Audacity	Audacity	flatpak run org.audacityteam.Audacity %F	audio/mpeg audio/flac audio/ogg	X-Flatpak=org.audacityteam.Audacity
+org.blender.Blender	Blender	flatpak run org.blender.Blender %f	application/x-blender	X-Flatpak=org.blender.Blender
+org.gnome.Calculator	Calculator	gnome-calculator	-
+org.gnome.Calendar	Calendar	gnome-calendar %U	text/calendar
+org.gnome.Characters	Characters	gnome-characters	-
+org.gnome.FileRoller	File Roller	file-roller %U	application/zip
+org.gnome.Loupe	Image Viewer	loupe %U	image/png image/jpeg image/webp
+org.gnome.Maps	Maps	gapplication launch org.gnome.Maps %U	-
+org.gnome.Nautilus	Files	nautilus --new-window %U	inode/directory
+org.gnome.Papers	Document Viewer	papers %U	application/pdf
+org.gnome.Rhythmbox3	Rhythmbox	rhythmbox %U	audio/mpeg audio/flac audio/ogg
+org.gnome.Settings	Settings	gnome-control-center	-
+org.gnome.Showtime	Video Player	showtime %U	video/mp4 video/webm
+org.gnome.Snapshot	Camera	snapshot	-
+org.gnome.SystemMonitor	System Monitor	gnome-system-monitor	-
+org.gnome.TextEditor	Text Editor	gnome-text-editor %U	text/plain
+org.gnome.Weather	Weather	gapplication launch org.gnome.Weather	-
+org.gnome.baobab	Disk Usage Analyzer	baobab %U	inode/directory
+org.gnome.clocks	Clocks	gnome-clocks	-
+org.gnome.font-viewer	Fonts	gnome-font-viewer %U	font/ttf
+org.inkscape.Inkscape	Inkscape	flatpak run org.inkscape.Inkscape %F	image/svg+xml image/png application/pdf	X-Flatpak=org.inkscape.Inkscape
+org.kde.ghostwriter	ghostwriter	ghostwriter %F	text/markdown
+org.mozilla.firefox	Firefox	firefox %u	text/html application/pdf
+org.videolan.VLC	VLC media player	flatpak run org.videolan.VLC %U	video/mp4 video/webm audio/mpeg	X-Flatpak=org.videolan.VLC
+proton.vpn.app.gtk	Proton VPN	protonvpn-app	-

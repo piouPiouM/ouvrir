@@ -1,0 +1,17 @@
+#!/bin/bash
+# Stands for every program of the fake machine: ouvrir only needs to find them, except these.
+case "${0##*/} $1" in
+"flatpak list") while IFS= read -r id; do echo "$id"; done <"$FLATPAKS" ;;
+"gio info")
+	case "${!#}" in
+	*.jpg) type=image/jpeg ;;
+	*.md) type=text/markdown ;;
+	*.mp4) type=video/mp4 ;;
+	*.pdf) type=application/pdf ;;
+	*.png) type=image/png ;;
+	*.zip) type=application/zip ;;
+	*) echo "stub: add the MIME type of ${!#}" >&2 && exit 1 ;;
+	esac
+	echo "  standard::content-type: $type"
+	;;
+esac

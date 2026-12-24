@@ -1,0 +1,15 @@
+# My applications
+apps:
+  Document Viewer: { desktop: org.gnome.Papers, alias: papers }
+  Firefox: { desktop: org.mozilla.firefox }
+  GIMP: { desktop: gimp }
+  Image Viewer: { desktop: org.gnome.Loupe, alias: loupe }
+  Neovim: { cmd: nvim, alias: nvim }
+
+rules:
+  - match: [image/*]
+    with: [loupe, GIMP, Firefox]
+  - match: [.md, text/markdown] # my notes
+    with: [nvim]
+  - match: [application/pdf]
+    with: [papers, Firefox]
