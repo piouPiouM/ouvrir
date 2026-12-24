@@ -16,6 +16,18 @@ func newPickCmd() *cobra.Command {
 their type: the default first, each with its kind and command. Files that offer
 the same list share one pick; others get one pick each.
 
+Then come the other installed applications that open the type: "not in config"
+tags those the configuration does not have, "not in rules" those that no rule
+gives for the files. a shows those of any type.
+enter opens the files with one, and leaves the configuration as it is. o also
+adds it to apps when missing, and to the rule of the default of the files, after
+it. d makes the application picked the default instead, first in the best rule for the files,
+one of the configuration too. A rule for a MIME glob or * would offer it for more
+types: a rule for the type gets it instead, and so does a rule that matches other
+types too, before it. The previous file is kept as config.yaml.<date>.bak. With -n, the configuration is left as it is.
+suggestions: false under settings.pick, in the configuration, turns the
+suggestions off.
+
 After the last pick, all the files open at once, as with ouvrir FILE...
 
 With --json, nothing opens: it prints each pick, with its files and applications,
@@ -25,8 +37,12 @@ The list draws on the terminal (/dev/tty), so stdin or stdout can be redirected.
 
 Keys:
   up, down     move
-  /            filter by name, kind or command
+  /            filter by name, kind, command or app ID
+  i            show or hide the app IDs
+  a            show or hide the applications of any type
   enter        open with the selection
+  o            open, and add the application to the configuration or its rules
+  d            open, and make the selection the default
   esc          leave the filter, or cancel
   ctrl+c       cancel: nothing opens, exit status 130`,
 		Example: `  ouvrir pick notes.md               choose how to open a Markdown file

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -17,13 +18,28 @@ import (
 
 // Config is the content of config.yaml.
 type Config struct {
-	Apps  map[string]App `yaml:"apps"`
-	Rules []Rule         `yaml:"rules"`
+	Apps     map[string]App `yaml:"apps"`
+	Rules    []Rule         `yaml:"rules"`
+	Settings Settings       `yaml:"settings"`
 
 	cache map[string]bool   // installed, by app name
 	names map[string]string // app name, by name or alias in lowercase: names ignore case
 	here  bool              // terminal applications run in this terminal
 }
+
+// Settings change how the commands of ouvrir work, by command. A nil one has its default.
+type Settings struct {
+	Pick PickSettings `yaml:"pick"`
+}
+
+// PickSettings are the settings of ouvrir pick.
+type PickSettings struct {
+	Suggestions *bool `yaml:"suggestions"` // true by default
+}
+
+// suggests reports whether the pick offers the installed applications that open the type
+// and that the configuration does not have.
+func (s Settings) suggests() bool { return s.Pick.Suggestions == nil || *s.Pick.Suggestions }
 
 // Rule associates file types with applications, the default first.
 type Rule struct {
@@ -186,6 +202,11 @@ func (c *Config) appNamed(name string) (string, bool) {
 	return n, ok
 }
 
+// clone returns a copy of c, for the picks, that adding applications to c leaves as it is.
+func (c *Config) clone() *Config {
+	return &Config{Apps: maps.Clone(c.Apps), Settings: c.Settings, names: maps.Clone(c.names), here: c.here}
+}
+
 // check sets the kind of a, and fails unless exactly one kind field is set.
 func (a *App) check() error {
 	fields := [][2]string{
@@ -207,6 +228,60 @@ func (a *App) check() error {
 	}
 	return nil
 }
+
+// adopt makes the rules offer the application name for a file of type mime called base, and
+// returns the index of the rule it changes or adds, or -1 when none: no type to match.
+// first makes it the default. Else it comes after def, the default it keeps: in the rule of
+// def. A rule for a MIME glob or * would offer it for more types: a rule for the type, which
+// outranks them, gets it instead. So does a rule that matches other files too: a copy of it
+// for the pattern that matches this one, before it, which outranks it.
+func (c *Config) adopt(mime, base, name, def string, first bool) int {
+	user := len(c.Rules) - 1 // the last one is ouvrir's, for xdg-open
+	best, bestRank := -1, 4
+	for i, r := range c.Rules[:user] {
+		if k, ok := rank(r.Match, mime, base); ok && k < bestRank && (first || slices.Contains(r.With, def)) {
+			best, bestRank = i, k
+		}
+	}
+	if best < 0 || bestRank > 1 {
+		pattern := mime
+		if pattern == "" {
+			// A glob character in the file name would make a rule for other files too.
+			if pattern = strings.ToLower(filepath.Ext(base)); !plainExt.MatchString(pattern) {
+				return -1
+			}
+		}
+		with := []string{def, name}
+		if first {
+			with = []string{name}
+		}
+		c.Rules = slices.Insert(c.Rules, user, Rule{Match: []string{pattern}, With: with})
+		return user
+	}
+	with := slices.DeleteFunc(slices.Clone(c.Rules[best].With), func(n string) bool { return n == name && first })
+	if first {
+		with = slices.Insert(with, 0, name)
+	} else if !slices.Contains(with, name) {
+		with = append(with, name)
+	}
+	own, shared := "", false
+	for _, p := range c.Rules[best].Match {
+		k, ok := rank([]string{p}, mime, base)
+		shared = shared || !ok || k > 1 // a MIME glob or * matches other files too
+		if ok && k == bestRank && own == "" {
+			own = p
+		}
+	}
+	if shared {
+		c.Rules = slices.Insert(c.Rules, best, Rule{Match: []string{own}, With: with})
+		return best
+	}
+	c.Rules[best].With = with
+	return best
+}
+
+// plainExt is a file extension without glob characters, that match takes as it is.
+var plainExt = regexp.MustCompile(`^\.[a-z0-9._+-]+$`)
 
 // installed reports whether the application name can run, once per name.
 func (c *Config) installed(name string) bool {

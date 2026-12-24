@@ -47,19 +47,20 @@ func mimeAppsFiles() []string {
 }
 
 // scanMimeApps returns the desktop IDs, without .desktop, of each MIME type in the
-// mimeapps.list files: defaults first, then added associations, in file order.
+// mimeapps.list files: defaults first, then added associations, in file order. removed holds
+// those of the removed associations.
 // shortcut: a removed association drops the app from every file, not only the less
 // important ones; rank them per file if a setup needs it.
-func scanMimeApps(files []string) (map[string][]string, error) {
+func scanMimeApps(files []string) (byMime, removed map[string][]string, err error) {
 	defaults, added := map[string][]string{}, map[string][]string{}
-	removed := map[string][]string{}
+	removed = map[string][]string{}
 	for _, f := range files {
 		sections, err := readMimeApps(f)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for mime, ids := range sections["Default Applications"] {
 			defaults[mime] = append(defaults[mime], ids...)
@@ -71,7 +72,7 @@ func scanMimeApps(files []string) (map[string][]string, error) {
 			removed[mime] = append(removed[mime], ids...)
 		}
 	}
-	byMime := map[string][]string{}
+	byMime = map[string][]string{}
 	for mime, ids := range defaults {
 		byMime[mime] = ids
 	}
@@ -80,7 +81,7 @@ func scanMimeApps(files []string) (map[string][]string, error) {
 			return slices.Contains(removed[mime], id)
 		})...)
 	}
-	return byMime, nil
+	return byMime, removed, nil
 }
 
 // readMimeApps reads a mimeapps.list file: desktop IDs by MIME type, by section.
@@ -127,7 +128,7 @@ func Init(yes bool, output string, o Options) error {
 	if err != nil {
 		return err
 	}
-	byMime, err := scanMimeApps(mimeAppsFiles())
+	byMime, _, err := scanMimeApps(mimeAppsFiles())
 	if err != nil {
 		return err
 	}

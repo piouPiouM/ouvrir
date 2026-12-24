@@ -15,26 +15,26 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// pick asks on the terminal which of the applications names opens files, the default
-// first.
-func (c *Config) pick(names, files []string) (string, error) {
-	width, kindWidth := 0, 0
-	for _, n := range names {
-		width = max(width, lipgloss.Width(shown(n)))
-		kindWidth = max(kindWidth, len(c.Apps[n].kind))
-	}
-	options := make([]huh.Option[string], len(names))
-	for i, n := range names {
+// pick asks on the terminal which application opens the files of g: one of its names, the
+// default first, or one it suggests. With the suggestions, a shows the other applications.
+func (c *Config) pick(g *group) (choice, error) {
+	rows := make([]foundApp, len(g.names))
+	for i, n := range g.names {
 		a := c.Apps[n]
-		options[i] = huh.NewOption(fmt.Sprintf("%s  %-*s · %s", pad(shown(n), width), kindWidth, a.kind, shown(a.value)), n)
+		rows[i] = foundApp{App: a, name: n, title: n, configured: true}
+		if a.kind == "desktop" || a.kind == "flatpak" {
+			rows[i].id = a.value
+		}
 	}
-	choice := names[0]
-	selection := huh.NewSelect[string]().
-		Title("Open with").
-		Description(listFiles(files, 5)).
-		Options(options...).
-		Value(&choice)
-	return choice, ask("pick", selection)
+	l := newPickList(append(rows, g.suggested...), g.files)
+	if c.Settings.suggests() {
+		l.more = func() []foundApp { return c.others(g.names, g.suggested) } // may outlive the list: nothing writes to c
+	}
+	l, err := runList(l, "pick")
+	if err != nil {
+		return choice{}, err
+	}
+	return choice{app: l.rows[l.cursor], save: l.save, first: l.first}, nil
 }
 
 // pickJSON is one pick: the files that share it and their applications, the default first.
@@ -62,7 +62,7 @@ func PrintPicks(files []string, o Options) error {
 		return err
 	}
 	c.here = o.Terminal.here()
-	groups, err := c.group(files, true, mimeType, o.Err)
+	groups, err := c.group(files, true, mimeType, nil, o.Err)
 	if err != nil {
 		return err
 	}
